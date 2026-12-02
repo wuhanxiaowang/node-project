@@ -1,0 +1,274 @@
+# 部署指南
+
+本项目是前后端一体的 Next.js 应用。生产运行时部署的是 **standalone 产物**（`.next/standalone/server.js`），它是一个可独立启动的 Node 服务，前端页面和 API 路由都在同一个进程里。
+
+> 说明：你提到的「ipanel」我按国内常用的 **1Panel** 来写；如果你指的是 Imbra 的 **iPanel**，见第 4 节。
+
+## 0. 部署前需要知道的事
+
+| 项目 | 值 / 说明 |
+| --- | --- |
+| 服务端 Node 版本 | 最低 20.9，推荐 22 LTS（与本机 Dockerfile 一致） |
+| 应用端口 | 默认 `3000`，用环境变量 `PORT` 覆盖 |
+| 监听地址 | `HOSTNAME=0.0.0.0`（面板/容器部署时建议显式设置） |
+| 数据库 | 接入后在环境变量里配 `DATABASE_URL`，不要写死在代码里 |
+| 域名 | 国内服务器需备案；云厂商安全组 + 系统防火墙都要放行端口 |
+| 健康检查 | `GET /api/health`，多线程自检 `GET /api/demo` |
+
+## 1. 通用构建步骤（三种方式都要先做）
+
+在服务器（或本地构建后上传产物）执行：
+
+```bash
+cd /path/to/node-project
+npm install
+npm run build:standalone
+```
+
+`build:standalone` 除了执行 `next build`，还会把 `.next/static`（以及将来的 `public/`）复制进 `.next/standalone`。**这一步不能省**，否则线上页面样式和脚本会 404。
+
+先在服务器上跑起来验证一次：
+
+```bash
+PORT=3000 npm run start:standalone
+# 另开一个终端
+curl http://127.0.0.1:3000/api/health
+curl http://127.0.0.1:3000/api/demo
+```
+
+Windows 本地验证端口写法：`$env:PORT=3000; npm run start:standalone`。
+
+如果在 Windows 本地构建后上传到 Linux，要保证两边 Node 版本一致，并且上传的是整个 `.next/standalone` 目录（不是只传 `.next`）。
+
+---
+
+## 2. 宝塔面板部署
+
+1. **装环境**：软件商店 → 安装「Node.js 版本管理器」→ 安装 Node.js 22 → 进入 网站 → Node 项目，把命令行 Node 版本设为 v22。再确认 Nginx 已安装。
+2. **传代码**：文件 → `/www/wwwroot/`，上传源码压缩包并解压到 `/www/wwwroot/node-project`。不要上传 `node_modules`、`.next`、`.env.local`。
+3. **构建**：终端执行：
+
+   ```bash
+   cd /www/wwwroot/node-project
+   npm install
+   npm run build:standalone
+   ```
+
+4. **添加 Node 项目**：网站 → Node 项目 → 添加 Node 项目，按下面填：
+
+   | 配置项 | 值 |
+   | --- | --- |
+   | 项目名称 | `node-project` |
+   | 项目路径 | `/www/wwwroot/node-project` |
+   | 启动文件 | `.next/standalone/server.js` |
+   | 启动命令 | 留空 |
+   | 端口 | `3000` |
+   | Node 版本 | v22 |
+   | 环境变量 | `PORT=3000`、`HOSTNAME=0.0.0.0`、后续加 `DATABASE_URL=...`（面板支持的话在此填，否则写入 `.env` 并确认 Next 启动时会加载） |
+
+   备选方案（宝塔官方文档的通用写法，需保留 `node_modules`）：启动文件填 `node_modules/next/dist/bin/next`，启动命令填 `start -p 3000`。这种方式不依赖 standalone，但产物更大。
+
+5. **外网访问**：提交后宝塔会用 PM2 守护进程。两种二选一：
+
+   - **外网映射**：Node 项目列表 → 设置 → 外网映射 → 开启，外网端口填 `80`/`443`，内网端口填 `3000`。
+   - **Nginx 反向代理**（更推荐，便于配 SSL）：先「网站 → 添加站点」绑定域名，再进站点设置 → 反向代理 → 添加，目标 URL 填 `http://127.0.0.1:3000`；最后在 SSL 选项卡申请证书并开启强制 HTTPS。
+
+6. **放行端口**：云服务器安全组 + 宝塔「安全」页面都放行 `3000`（若走 80/443 则放行 80/443）。
+
+构建时如果内存不足，改用：
+
+```bash
+NODE_OPTIONS="--max-old-space-size=4096" npm run build:standalone
+```
+
+---
+
+## 3. 1Panel 部署（推测你说的 ipanel 是它）
+
+1. **传代码**：把源码放到 `/opt/node-project`（可用 1Panel 文件管理上传 zip 解压，或 `git clone`）。同样不要带 `node_modules`。
+2. **先构建**：在 1Panel 终端或 SSH 里执行第 1 节的通用构建命令。
+3. **创建运行环境**：网站 → 运行环境 → 创建运行环境 → 类型 Node.js：
+
+   | 配置项 | 值 |
+   | --- | --- |
+   | 名称 | `node-project` |
+   | 项目目录 | `/opt/node-project` |
+   | 版本 | Node.js 22 |
+   | 启动命令 | 自定义模式：`npm run start:standalone`（已构建好时）；想每次重启自动构建则填 `npm install && npm run build:standalone && npm run start:standalone` |
+   | 端口映射 | 主机端口 `3001` → 容器端口 `3000` |
+   | 环境变量 | `PORT=3000`、`HOSTNAME=0.0.0.0`、`DATABASE_URL=...` |
+   | 容器名称 | 默认即可；后面若数据库也用 1Panel 容器，要记下它 |
+
+4. **验证**：运行环境状态显示「已启动」后，看日志无报错，然后 `curl http://服务器IP:3001/api/health`。
+5. **绑定域名**：网站 → 创建网站 → 反向代理 → 代理地址填 `http://127.0.0.1:3001` → 绑定域名 → 在网站配置里开启 HTTPS/SSL。若直接用 IP 访问，记得安全组放行 `3001`。
+6. **数据库在容器里时**：`DATABASE_URL` 的主机名要写数据库的**容器名称**（如 `1Panel-mysql-xxxx`），不能写 `localhost`，因为运行环境是独立容器。
+
+更新代码后在面板点「重启」运行环境；若启动命令里带了构建步骤，会自动拉新代码并重新构建。
+
+---
+
+## 4. 如果你说的是 Imbra iPanel
+
+官方流程是：左侧 **Websites → Add Website → Node.js** → 选域名和 Web node → Node.js Configuration 里先保持默认 → Finish Setup。
+
+然后：
+
+1. **Home → Upload files** 上传源码 zip 并解压到网站主目录（不要传 `node_modules`）。
+2. **Node.js 选项卡** → 选择 Node.js 版本 22 → Startup file 填启动文件 → 点 **Auto-configure** → **Apply**，等待检测依赖、安装依赖、构建、启动四项全部打勾，状态变为 Running。
+3. 密码、API Key、`DATABASE_URL` 等放进 **Environment & secrets**；排错用 **View logs → Application log**。代码更新后点 **Restart**，若 `package.json` 变了先点 **Install dependencies**。
+
+iPanel 的自动构建流程不保证产出 standalone。最稳妥的做法是：本地先执行 `npm run build:standalone`，把整个项目目录（含 `.next/standalone`）上传，Startup file 填 `.next/standalone/server.js`。
+
+---
+
+## 5. 裸云服务器部署（systemd + Nginx）
+
+以下以 Ubuntu/Debian 为例，CentOS 把 `apt` 换成 `dnf/yum`、Nginx 服务名保持 `nginx`。
+
+**① 安装 Node 22**（用 nvm，避免系统源版本过旧）：
+
+```bash
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+source ~/.bashrc
+nvm install 22
+node -v
+which node   # 记下这个绝对路径，systemd 里要用
+```
+
+**② 放置代码并构建**：
+
+```bash
+sudo useradd -r -s /usr/sbin/nologin nodeapp
+sudo mkdir -p /opt/node-project
+sudo chown -R nodeapp:nodeapp /opt/node-project
+cd /opt/node-project
+# git clone <仓库地址> .   或上传源码到这里
+sudo -u nodeapp npm install
+sudo -u nodeapp npm run build:standalone
+```
+
+**③ 环境变量文件**（不要放进代码仓库）：
+
+```bash
+sudo tee /etc/node-project.env >/dev/null <<'EOF'
+PORT=3000
+HOSTNAME=0.0.0.0
+DATABASE_URL=你的连接串
+EOF
+sudo chmod 600 /etc/node-project.env
+```
+
+**④ systemd 服务**（把 `ExecStart` 里的 node 路径换成上面 `which node` 的结果）：
+
+```bash
+sudo tee /etc/systemd/system/node-project.service >/dev/null <<'EOF'
+[Unit]
+Description=node-project (Next.js standalone)
+After=network.target
+
+[Service]
+Type=simple
+User=nodeapp
+Group=nodeapp
+WorkingDirectory=/opt/node-project
+EnvironmentFile=/etc/node-project.env
+ExecStart=/home/nodeapp/.nvm/versions/node/v22.20.0/bin/node .next/standalone/server.js
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now node-project
+sudo systemctl status node-project
+curl http://127.0.0.1:3000/api/health
+```
+
+**⑤ Nginx 反向代理 + HTTPS**：
+
+```bash
+sudo apt install -y nginx certbot python3-certbot-nginx
+sudo tee /etc/nginx/sites-available/node-project >/dev/null <<'EOF'
+server {
+    listen 80;
+    server_name your.domain.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+}
+EOF
+sudo ln -sf /etc/nginx/sites-available/node-project /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d your.domain.com
+```
+
+**不想用 systemd，用 PM2 也可以：**
+
+```bash
+sudo npm i -g pm2
+PORT=3000 HOSTNAME=0.0.0.0 DATABASE_URL=你的连接串 \
+  pm2 start .next/standalone/server.js --name node-project
+pm2 save
+pm2 startup   # 按提示复制生成的命令再执行一次，实现开机自启
+```
+
+---
+
+## 6. Docker 部署（可选）
+
+项目根目录已带 Dockerfile，构建的是 standalone 产物：
+
+```bash
+docker build -t node-project .
+docker run -d --name node-project -p 3000:3000 \
+  -e PORT=3000 -e HOSTNAME=0.0.0.0 \
+  -e DATABASE_URL=你的连接串 \
+  node-project
+```
+
+在 1Panel 里也可以用「运行环境」容器挂载项目目录后执行同样的构建/启动命令；宝塔则直接用上面的 Node 项目方式即可。
+
+---
+
+## 7. 更新部署
+
+1. 更新源码（git pull 或重新上传）。
+2. 若 `package.json` 有变化，先 `npm install`。
+3. 重新 `npm run build:standalone`。
+4. 重启服务：宝塔面板点重启 / 1Panel 点重启运行环境 / systemd 用 `sudo systemctl restart node-project` / PM2 用 `pm2 restart node-project` / Docker 用 `docker restart node-project`。
+
+注意：不要在服务运行中删除 `.next`，否则正在请求的资源会 404。
+
+---
+
+## 8. 常见问题
+
+| 现象 | 原因与处理 |
+| --- | --- |
+| `'next' 不是内部或外部命令` / `next: command not found` | 没装依赖；在服务器执行 `npm install` |
+| 页面能开但样式、JS 全 404 | 漏拷静态资源；改用 `npm run build:standalone` |
+| 构建报内存不足 | `NODE_OPTIONS="--max-old-space-size=4096" npm run build:standalone` |
+| 浏览器打不开 `IP:3000` | 云厂商安全组、系统防火墙、面板安全页面三处都要放行 |
+| 本地 `.env.local` 生效，线上不生效 | 面板/PM2/systemd/Docker 里显式配置环境变量；不要把密钥写进代码 |
+| `Worker 找不到脚本` | 保留源码里的 `src/workers/`，且必须用 `build:standalone` 构建（配置中已把该目录纳入产物追踪） |
+| 1Panel 里连不上数据库 | 容器网络中 `localhost` 指向容器自身；用数据库容器名作为 host |
+| EACCES 权限错误 | 项目目录属主改成运行服务的用户，如 `chown -R nodeapp:nodeapp /opt/node-project` |
+
+## 9. 上线前检查清单
+
+- [ ] `curl http://127.0.0.1:3000/api/health` 返回 `status: ok`
+- [ ] `curl http://127.0.0.1:3000/api/demo` 返回 `sum: 15`（多线程可用）
+- [ ] 域名 HTTPS 可访问，HTTP 自动跳转 HTTPS
+- [ ] `DATABASE_URL` 等敏感信息只存在于环境变量中
+- [ ] 云安全组只开放必要端口（80/443，调试期可临时开 3000）
+- [ ] 服务已配置开机自启（systemd / PM2 / 面板守护 / Docker restart policy）

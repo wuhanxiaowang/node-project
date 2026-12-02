@@ -1,19 +1,20 @@
 import type { Metadata } from 'next';
-import { Cormorant, Montserrat } from 'next/font/google';
+import localFont from 'next/font/local';
 import { SiteHeader } from '@/components/SiteHeader';
 import './globals.css';
 
-const cormorant = Cormorant({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
+const cormorant = localFont({
+  src: '../../public/fonts/cormorant-latin.woff2',
   variable: '--font-cormorant',
   display: 'swap',
+  weight: '400 700',
 });
 
-const montserrat = Montserrat({
-  subsets: ['latin'],
+const montserrat = localFont({
+  src: '../../public/fonts/montserrat-latin.woff2',
   variable: '--font-montserrat',
   display: 'swap',
+  weight: '400 700',
 });
 
 export const metadata: Metadata = {

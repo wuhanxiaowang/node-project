@@ -11,9 +11,11 @@ interface DashboardData {
   indices: IndexQuote[];
   gold: GoldQuote | null;
   news: NewsItem[];
+  /** 服务端生成数据的时间戳，保证首屏 SSR 与客户端 hydration 一致 */
+  refreshedAt: number;
 }
 
-const REFRESH_MS = 20 * 1000;
+const REFRESH_MS = 10 * 1000;
 
 function formatNumber(value: number, decimals = 2): string {
   return value.toLocaleString('zh-CN', {
@@ -35,6 +37,59 @@ function formatClock(iso: string): string {
   }).formatToParts(date);
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
   return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
+}
+
+/** 只取时分秒，用于「自动刷新」标识（精确到秒） */
+function formatSecondClock(timestamp: number): string {
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date(timestamp));
+}
+
+/** SVG 环形倒计时：进度随剩余时间连续变化，最后 3 秒加速闪烁提示 */
+function RefreshCountdown({ refreshedAt, intervalMs }: { refreshedAt: number; intervalMs: number }) {
+  const [remainingMs, setRemainingMs] = useState(intervalMs);
+
+  useEffect(() => {
+    const deadline = refreshedAt + intervalMs;
+    let frame = 0;
+
+    const tick = () => {
+      setRemainingMs(Math.max(0, deadline - Date.now()));
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+
+    return () => window.cancelAnimationFrame(frame);
+  }, [refreshedAt, intervalMs]);
+
+  const radius = 8;
+  const circumference = 2 * Math.PI * radius;
+  const progress = Math.min(1, Math.max(0, remainingMs / intervalMs));
+  const seconds = Math.ceil(remainingMs / 1000);
+
+  return (
+    <span className="dashboard-refresh" title={`数据每 ${intervalMs / 1000} 秒自动更新`}>
+      <span className={`refresh-ring ${seconds <= 3 ? 'is-urgent' : ''}`} aria-hidden="true">
+        <svg viewBox="0 0 20 20">
+          <circle className="refresh-ring-track" cx="10" cy="10" r={radius} />
+          <circle
+            className="refresh-ring-arc"
+            cx="10"
+            cy="10"
+            r={radius}
+            strokeDasharray={circumference}
+            strokeDashoffset={circumference * (1 - progress)}
+          />
+        </svg>
+      </span>
+      <span className="refresh-seconds">{seconds}s</span>
+      <span className="refresh-timestamp">自动刷新 {formatSecondClock(refreshedAt)}</span>
+    </span>
+  );
 }
 
 function formatDateTime(iso: string): string {
@@ -87,19 +142,20 @@ function GoldCard({ gold }: { gold: GoldQuote | null }) {
 
 export function Dashboard({ initialData }: { initialData: DashboardData }) {
   const [data, setData] = useState<DashboardData>(initialData);
-  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [lastRefreshAt, setLastRefreshAt] = useState<number>(initialData.refreshedAt);
 
   useEffect(() => {
     let active = true;
 
     const refresh = async () => {
+      // 每次发起请求就重置倒计时，失败时也不会卡在 0
+      setLastRefreshAt(Date.now());
       try {
         const response = await fetch('/api/quotes', { cache: 'no-store' });
         if (!response.ok) return;
         const next = (await response.json()) as DashboardData;
         if (!active) return;
         setData(next);
-        setLastRefresh(new Date());
       } catch {
         // 刷新失败时保留现有数据，下次继续尝试
       }
@@ -119,10 +175,7 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
       <section className="dashboard-section" aria-labelledby="indices-heading">
         <div className="dashboard-heading">
           <h1 id="indices-heading">市场概览</h1>
-          <span className="dashboard-refresh" title="数据每 20 秒自动更新">
-            <span className="status-dot" aria-hidden="true" />
-            自动刷新 {formatClock(lastRefresh.toISOString()).slice(-5)}
-          </span>
+          <RefreshCountdown refreshedAt={lastRefreshAt} intervalMs={REFRESH_MS} />
         </div>
 
         {indices.length === 0 ? (

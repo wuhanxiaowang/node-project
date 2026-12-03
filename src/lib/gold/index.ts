@@ -39,7 +39,7 @@ export async function getGoldPrice(): Promise<GoldQuote | null> {
         Referer: 'https://jdjygold.com/',
         Origin: 'https://jdjygold.com',
       },
-      next: { revalidate: 20 },
+      next: { revalidate: 10 },
       signal: AbortSignal.timeout(10000),
     });
 

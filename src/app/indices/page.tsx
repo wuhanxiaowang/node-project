@@ -1,6 +1,6 @@
 import { getIndices, type IndexQuote } from '@/lib/indices';
 
-export const revalidate = 20;
+export const revalidate = 10;
 
 function formatNumber(value: number, decimals = 2): string {
   return value.toLocaleString('zh-CN', {

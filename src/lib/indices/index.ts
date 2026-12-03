@@ -8,29 +8,25 @@ export interface IndexQuote {
   updatedAt: string;
 }
 
-type Market = 'cn' | 'kr';
-
 // 东方财富 secid：1=上交所，0=深交所，100=全球指数
-// scale：价格/涨跌额除数是 100（指数）还是 1000（ETF）
 const INDEX_CONFIG = [
-  { secid: '1.000001', name: '上证指数', market: 'cn' as Market, scale: 100, decimals: 2 },
-  { secid: '1.000688', name: '科创50', market: 'cn' as Market, scale: 100, decimals: 2 },
-  { secid: '0.399006', name: '创业板指', market: 'cn' as Market, scale: 100, decimals: 2 },
-  { secid: '100.KS11', name: '韩国KOSPI', market: 'kr' as Market, scale: 100, decimals: 2 },
-  { secid: '1.588710', name: '科创半导体ETF', market: 'cn' as Market, scale: 1000, decimals: 3 },
-  { secid: '0.159583', name: '通信ETF', market: 'cn' as Market, scale: 1000, decimals: 3 },
+  { secid: '1.000001', name: '上证指数', decimals: 2 },
+  { secid: '1.000688', name: '科创50', decimals: 2 },
+  { secid: '0.399006', name: '创业板指', decimals: 2 },
+  { secid: '100.KS11', name: '韩国KOSPI', decimals: 2 },
+  { secid: '1.588000', name: '科创50ETF华夏', decimals: 3 },
+  { secid: '1.588710', name: '科创半导体ETF', decimals: 3 },
+  { secid: '0.159583', name: '通信ETF', decimals: 3 },
 ] as const;
 
-const TRADING_REVALIDATE = 20;
+const TRADING_REVALIDATE = 10;
 const CLOSED_REVALIDATE = 3600;
 
 /**
- * 判断当前是否处于交易时段，返回对应的缓存秒数。
- * 时间统一按北京时间计算：
- * - A 股：9:30 - 15:00
- * - 韩国 KOSPI：首尔 9:00 - 15:30，即北京时间 8:00 - 14:30
+ * 批量接口只有一套缓存，取所有标的交易时段的并集（北京时间）：
+ * A 股 9:30-15:00；韩国 KOSPI 8:00-14:30 → 合并为 8:00-15:00。
  */
-function getRevalidate(market: Market, now = new Date()): number {
+function getRevalidate(now = new Date()): number {
   const formatted = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Shanghai',
     hour: '2-digit',
@@ -40,28 +36,28 @@ function getRevalidate(market: Market, now = new Date()): number {
   const [hour, minute] = formatted.split(':').map(Number);
   const minutes = hour * 60 + minute;
 
-  const trading =
-    market === 'cn'
-      ? minutes >= 9 * 60 + 30 && minutes < 15 * 60
-      : minutes >= 8 * 60 && minutes < 14 * 60 + 30;
-
-  return trading ? TRADING_REVALIDATE : CLOSED_REVALIDATE;
+  return minutes >= 8 * 60 && minutes < 15 * 60 ? TRADING_REVALIDATE : CLOSED_REVALIDATE;
 }
 
-interface EastMoneyResponse {
+interface EastMoneyBatchResponse {
   data: {
-    f43: number;
-    f58: string;
-    f86: number;
-    f169: number;
-    f170: number;
+    diff: Array<{
+      f2: number; // 最新价，fltt=2 时已换算好
+      f3: number; // 涨跌幅（%）
+      f4: number; // 涨跌额
+      f12: string; // 代码
+      f13: number; // 市场，拼成 secid
+      f14: string; // 名称
+      f124: number; // 更新时间戳（秒）
+    }>;
   } | null;
 }
 
-async function fetchIndex(config: (typeof INDEX_CONFIG)[number]): Promise<IndexQuote | null> {
-  const revalidate = getRevalidate(config.market);
-  // 用额外参数隔离交易/停盘两套缓存，避免停盘后仍沿用 20 秒缓存
-  const url = `https://push2.eastmoney.com/api/qt/stock/get?secid=${config.secid}&fields=f43,f58,f86,f169,f170&_cache=${revalidate}`;
+export async function getIndices(): Promise<IndexQuote[]> {
+  const revalidate = getRevalidate();
+  const secids = INDEX_CONFIG.map((config) => config.secid).join(',');
+  // fltt=2 直接返回换算好的价格/涨跌幅，不再按指数、ETF 分别缩放
+  const url = `https://push2.eastmoney.com/api/qt/ulist.np/get?secids=${secids}&fields=f12,f13,f14,f2,f3,f4,f124&invt=2&fltt=2&_cache=${revalidate}`;
 
   try {
     const response = await fetch(url, {
@@ -70,28 +66,37 @@ async function fetchIndex(config: (typeof INDEX_CONFIG)[number]): Promise<IndexQ
       signal: AbortSignal.timeout(10000),
     });
 
-    if (!response.ok) return null;
+    if (!response.ok) return [];
 
-    const json = (await response.json()) as EastMoneyResponse;
-    if (!json.data) return null;
+    const json = (await response.json()) as EastMoneyBatchResponse;
+    const diff = json.data?.diff;
+    if (!Array.isArray(diff)) return [];
 
-    const { f43, f58, f86, f169, f170 } = json.data;
+    const bySecid = new Map(diff.map((item) => [`${item.f13}.${item.f12}`, item]));
+    const results: IndexQuote[] = [];
 
-    return {
-      code: config.secid,
-      name: f58 || config.name,
-      price: f43 / config.scale,
-      change: f169 / config.scale,
-      changePercent: f170 / 100,
-      decimals: config.decimals,
-      updatedAt: new Date(f86 * 1000).toISOString(),
-    };
+    for (const config of INDEX_CONFIG) {
+      const item = bySecid.get(config.secid);
+      if (!item) continue;
+
+      const { f2: price, f3: changePercent, f4: change, f14: name, f124: timestamp } = item;
+      const values = [price, changePercent, change];
+      if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) continue;
+      if (!Number.isFinite(timestamp) || timestamp <= 0) continue;
+
+      results.push({
+        code: config.secid,
+        name: name || config.name,
+        price,
+        change,
+        changePercent,
+        decimals: config.decimals,
+        updatedAt: new Date(timestamp * 1000).toISOString(),
+      });
+    }
+
+    return results;
   } catch {
-    return null;
+    return [];
   }
-}
-
-export async function getIndices(): Promise<IndexQuote[]> {
-  const results = await Promise.all(INDEX_CONFIG.map(fetchIndex));
-  return results.filter((item): item is IndexQuote => item !== null);
 }

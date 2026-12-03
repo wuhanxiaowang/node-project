@@ -53,6 +53,9 @@ interface EastMoneyBatchResponse {
   } | null;
 }
 
+// 进程内缓存上次成功结果：东方财富偶发限流/网络抖动时回退，避免页面闪成空
+let lastGoodIndices: IndexQuote[] = [];
+
 export async function getIndices(): Promise<IndexQuote[]> {
   const revalidate = getRevalidate();
   const secids = INDEX_CONFIG.map((config) => config.secid).join(',');
@@ -66,11 +69,11 @@ export async function getIndices(): Promise<IndexQuote[]> {
       signal: AbortSignal.timeout(10000),
     });
 
-    if (!response.ok) return [];
+    if (!response.ok) return lastGoodIndices;
 
     const json = (await response.json()) as EastMoneyBatchResponse;
     const diff = json.data?.diff;
-    if (!Array.isArray(diff)) return [];
+    if (!Array.isArray(diff)) return lastGoodIndices;
 
     const bySecid = new Map(diff.map((item) => [`${item.f13}.${item.f12}`, item]));
     const results: IndexQuote[] = [];
@@ -99,8 +102,9 @@ export async function getIndices(): Promise<IndexQuote[]> {
       });
     }
 
-    return results;
+    if (results.length > 0) lastGoodIndices = results;
+    return results.length > 0 ? results : lastGoodIndices;
   } catch {
-    return [];
+    return lastGoodIndices;
   }
 }

@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 
 const links = [
   { href: '/', label: '首页' },
+  { href: '/finance', label: '大金融' },
   { href: '/news', label: '新闻' },
 ];
 

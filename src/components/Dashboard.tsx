@@ -158,7 +158,13 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
         if (!response.ok) return;
         const next = (await response.json()) as DashboardData;
         if (!active) return;
-        setData(next);
+        // 接口抖动返回空时保留现有数据，避免把 SSR 的正常数据冲掉
+        setData((current) => ({
+          ...next,
+          indices: next.indices.length > 0 ? next.indices : current.indices,
+          gold: next.gold ?? current.gold,
+          news: next.news.length > 0 ? next.news : current.news,
+        }));
       } catch {
         // 刷新失败时保留现有数据，下次继续尝试
       }
@@ -193,7 +199,7 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
               return (
                 <Link
                   key={quote.code}
-                  href="/indices"
+                  href="/finance"
                   className={`home-index-card ${rising ? 'up' : 'down'}`}
                   aria-label={`${quote.name} ${rising ? '上涨' : '下跌'}`}
                 >

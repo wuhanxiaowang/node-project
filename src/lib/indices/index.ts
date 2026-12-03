@@ -79,9 +79,13 @@ export async function getIndices(): Promise<IndexQuote[]> {
       const item = bySecid.get(config.secid);
       if (!item) continue;
 
-      const { f2: price, f3: changePercent, f4: change, f14: name, f124: timestamp } = item;
-      const values = [price, changePercent, change];
-      if (!values.every((value) => typeof value === 'number' && Number.isFinite(value))) continue;
+      const { f2: priceRaw, f3: changePercentRaw, f4: changeRaw, f14: name, f124: timestampRaw } = item;
+      // 东方财富偶尔把数值返回成字符串或 "-"，统一转成数字再校验
+      const price = Number(priceRaw);
+      const changePercent = Number(changePercentRaw);
+      const change = Number(changeRaw);
+      const timestamp = Number(timestampRaw);
+      if (![price, changePercent, change].every(Number.isFinite)) continue;
       if (!Number.isFinite(timestamp) || timestamp <= 0) continue;
 
       results.push({

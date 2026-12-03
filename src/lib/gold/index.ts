@@ -50,7 +50,10 @@ export async function getGoldPrice(): Promise<GoldQuote | null> {
     if (!json.success || !json.resultData?.success || !data?.lastPrice) return null;
 
     const { year, monthValue, dayOfMonth, hour, minute, second } = data.tradeDateTime;
-    const updatedAt = new Date(year, monthValue - 1, dayOfMonth, hour, minute, second).toISOString();
+    // 京东返回的是北京时间字段，显式按 UTC-8 换算，避免受服务器本地时区影响
+    const updatedAt = new Date(
+      Date.UTC(year, monthValue - 1, dayOfMonth, hour - 8, minute, second),
+    ).toISOString();
 
     return {
       price: data.lastPrice,

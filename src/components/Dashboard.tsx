@@ -28,6 +28,7 @@ function formatClock(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '--';
   const parts = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -42,6 +43,7 @@ function formatClock(iso: string): string {
 /** 只取时分秒，用于「自动刷新」标识（精确到秒） */
 function formatSecondClock(timestamp: number): string {
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
@@ -96,6 +98,7 @@ function formatDateTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '--';
   return new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -160,6 +163,9 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
         // 刷新失败时保留现有数据，下次继续尝试
       }
     };
+
+    // 挂载后立即拉一次，避免首屏命中构建/ISR 缓存的空数据时要干等一个周期
+    void refresh();
 
     const timer = window.setInterval(refresh, REFRESH_MS);
     return () => {

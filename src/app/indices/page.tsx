@@ -2,10 +2,10 @@ import { getIndices, type IndexQuote } from '@/lib/indices';
 
 export const revalidate = 20;
 
-function formatNumber(value: number): string {
+function formatNumber(value: number, decimals = 2): string {
   return value.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
 }
 
@@ -31,11 +31,11 @@ function IndexCard({ quote }: { quote: IndexQuote }) {
         <span className="index-name">{quote.name}</span>
         <span className="index-code">{quote.code}</span>
       </header>
-      <div className="index-price">{formatNumber(quote.price)}</div>
+      <div className="index-price">{formatNumber(quote.price, quote.decimals)}</div>
       <div className="index-change-row">
         <span className="index-change">
           {rising ? '+' : ''}
-          {formatNumber(quote.change)}
+          {formatNumber(quote.change, quote.decimals)}
         </span>
         <span className="index-change-percent">
           {rising ? '+' : ''}

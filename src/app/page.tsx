@@ -6,10 +6,10 @@ import { formatNewsTime } from '@/lib/news/format';
 
 export const revalidate = 20;
 
-function formatNumber(value: number): string {
+function formatNumber(value: number, decimals = 2): string {
   return value.toLocaleString('zh-CN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   });
 }
 
@@ -96,11 +96,11 @@ export default async function Home() {
                   aria-label={`${quote.name} ${rising ? '上涨' : '下跌'}`}
                 >
                   <span className="home-index-name">{quote.name}</span>
-                  <span className="home-index-price">{formatNumber(quote.price)}</span>
+                  <span className="home-index-price">{formatNumber(quote.price, quote.decimals)}</span>
                   <span className="home-index-change-row">
                     <span className="home-index-change">
                       {rising ? '+' : ''}
-                      {formatNumber(quote.change)}
+                      {formatNumber(quote.change, quote.decimals)}
                     </span>
                     <span className="home-index-change-percent">
                       {rising ? '+' : ''}

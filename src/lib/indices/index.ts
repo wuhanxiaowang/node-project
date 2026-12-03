@@ -4,17 +4,21 @@ export interface IndexQuote {
   price: number;
   change: number;
   changePercent: number;
+  decimals: number;
   updatedAt: string;
 }
 
 type Market = 'cn' | 'kr';
 
 // 东方财富 secid：1=上交所，0=深交所，100=全球指数
+// scale：价格/涨跌额除数是 100（指数）还是 1000（ETF）
 const INDEX_CONFIG = [
-  { secid: '1.000001', name: '上证指数', market: 'cn' as Market },
-  { secid: '1.000688', name: '科创50', market: 'cn' as Market },
-  { secid: '0.399006', name: '创业板指', market: 'cn' as Market },
-  { secid: '100.KS11', name: '韩国KOSPI', market: 'kr' as Market },
+  { secid: '1.000001', name: '上证指数', market: 'cn' as Market, scale: 100, decimals: 2 },
+  { secid: '1.000688', name: '科创50', market: 'cn' as Market, scale: 100, decimals: 2 },
+  { secid: '0.399006', name: '创业板指', market: 'cn' as Market, scale: 100, decimals: 2 },
+  { secid: '100.KS11', name: '韩国KOSPI', market: 'kr' as Market, scale: 100, decimals: 2 },
+  { secid: '1.588710', name: '科创半导体ETF', market: 'cn' as Market, scale: 1000, decimals: 3 },
+  { secid: '0.159583', name: '通信ETF', market: 'cn' as Market, scale: 1000, decimals: 3 },
 ] as const;
 
 const TRADING_REVALIDATE = 20;
@@ -76,9 +80,10 @@ async function fetchIndex(config: (typeof INDEX_CONFIG)[number]): Promise<IndexQ
     return {
       code: config.secid,
       name: f58 || config.name,
-      price: f43 / 100,
-      change: f169 / 100,
+      price: f43 / config.scale,
+      change: f169 / config.scale,
       changePercent: f170 / 100,
+      decimals: config.decimals,
       updatedAt: new Date(f86 * 1000).toISOString(),
     };
   } catch {

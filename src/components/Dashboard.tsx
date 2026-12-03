@@ -16,6 +16,14 @@ interface DashboardData {
 }
 
 const REFRESH_MS = 10 * 1000;
+const STALE_THRESHOLD_MS = 5 * 60 * 1000;
+
+/** 行情时间距当前超过阈值即视为延迟；now=0 表示未挂载，不做判断（避免 hydration 不一致） */
+function isQuoteStale(updatedAt: string, now: number): boolean {
+  if (!now) return false;
+  const time = new Date(updatedAt).getTime();
+  return Number.isFinite(time) && now - time > STALE_THRESHOLD_MS;
+}
 
 function formatNumber(value: number, decimals = 2): string {
   return value.toLocaleString('zh-CN', {
@@ -146,6 +154,14 @@ function GoldCard({ gold }: { gold: GoldQuote | null }) {
 export function Dashboard({ initialData }: { initialData: DashboardData }) {
   const [data, setData] = useState<DashboardData>(initialData);
   const [lastRefreshAt, setLastRefreshAt] = useState<number>(initialData.refreshedAt);
+  // 挂载后才计算延迟，首屏保持 0 以匹配 SSR
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    setNow(Date.now());
+    const clock = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(clock);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -200,7 +216,9 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
                 <Link
                   key={quote.code}
                   href="/finance"
-                  className={`home-index-card ${rising ? 'up' : 'down'}`}
+                  className={`home-index-card ${rising ? 'up' : 'down'} ${
+                    isQuoteStale(quote.updatedAt, now) ? 'is-stale' : ''
+                  }`}
                   aria-label={`${quote.name} ${rising ? '上涨' : '下跌'}`}
                 >
                   <span className="home-index-name">{quote.name}</span>
@@ -217,7 +235,11 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
                       {formatNumber(quote.changePercent)}%
                     </span>
                   </span>
-                  <span className="home-index-time">{formatClock(quote.updatedAt)}</span>
+                  <span className="home-index-time">
+                    {isQuoteStale(quote.updatedAt, now)
+                      ? `延迟 · ${formatClock(quote.updatedAt)}`
+                      : formatClock(quote.updatedAt)}
+                  </span>
                   <span className="home-index-arrow" aria-hidden="true">
                     {rising ? '↑' : '↓'}
                   </span>

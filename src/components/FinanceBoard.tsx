@@ -13,6 +13,14 @@ interface FinanceData {
 
 const REFRESH_MS = 10 * 1000;
 const MAX_BAR_PERCENT = 5;
+const STALE_THRESHOLD_MS = 5 * 60 * 1000;
+
+/** 行情时间距当前超过阈值即视为延迟；now=0 表示未挂载，不做判断（避免 hydration 不一致） */
+function isQuoteStale(updatedAt: string, now: number): boolean {
+  if (!now) return false;
+  const time = new Date(updatedAt).getTime();
+  return Number.isFinite(time) && now - time > STALE_THRESHOLD_MS;
+}
 
 function formatNumber(value: number, decimals = 2): string {
   return value.toLocaleString('zh-CN', {
@@ -60,14 +68,14 @@ const GROUPS = [
 const RING_RADIUS = 52;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-function QuoteGauge({ quote }: { quote: IndexQuote }) {
+function QuoteGauge({ quote, stale }: { quote: IndexQuote; stale: boolean }) {
   const rising = quote.change >= 0;
   // 涨跌幅映射到圆环填充比例，5% 封顶
   const ratio = Math.min(1, Math.abs(quote.changePercent) / MAX_BAR_PERCENT);
   const filled = RING_CIRCUMFERENCE * ratio;
 
   return (
-    <article className={`fin-gauge ${rising ? 'up' : 'down'}`}>
+    <article className={`fin-gauge ${rising ? 'up' : 'down'} ${stale ? 'is-stale' : ''}`}>
       <div className="fin-gauge-ring">
         <svg viewBox="0 0 120 120" aria-hidden="true">
           <circle className="fin-ring-track" cx="60" cy="60" r={RING_RADIUS} />
@@ -103,7 +111,9 @@ function QuoteGauge({ quote }: { quote: IndexQuote }) {
           {rising ? '+' : ''}
           {formatNumber(quote.change, quote.decimals)}
         </span>
-        <span className="fin-gauge-time">{formatQuoteTime(quote.updatedAt)}</span>
+        <span className={`fin-gauge-time ${stale ? 'is-stale' : ''}`}>
+          {stale ? `行情延迟 · ${formatQuoteTime(quote.updatedAt)}` : formatQuoteTime(quote.updatedAt)}
+        </span>
       </div>
     </article>
   );
@@ -154,6 +164,14 @@ function GoldPanel({ gold }: { gold: GoldQuote | null }) {
 export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
   const [data, setData] = useState<FinanceData>(initialData);
   const [refreshedAt, setRefreshedAt] = useState<number>(initialData.refreshedAt);
+  // 挂载后才计算延迟，首屏保持 0 以匹配 SSR
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    setNow(Date.now());
+    const clock = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(clock);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -229,7 +247,7 @@ export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
             </div>
             <div className="fin-gauges">
               {items.map((quote) => (
-                <QuoteGauge key={quote.code} quote={quote} />
+                <QuoteGauge key={quote.code} quote={quote} stale={isQuoteStale(quote.updatedAt, now)} />
               ))}
             </div>
           </section>

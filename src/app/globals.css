@@ -792,6 +792,17 @@ a {
   color: var(--color-muted-foreground);
 }
 
+/* 行情延迟：整卡置灰，时间标红 */
+.home-index-card.is-stale {
+  filter: grayscale(0.75);
+  opacity: 0.72;
+}
+
+.home-index-card.is-stale .home-index-time {
+  color: #dc2626;
+  font-weight: 600;
+}
+
 .home-index-arrow {
   position: absolute;
   right: 26px;
@@ -1386,6 +1397,17 @@ a {
   font-size: 10px;
   color: var(--color-muted-foreground);
   font-variant-numeric: tabular-nums;
+}
+
+/* 行情延迟：整卡置灰，时间标红 */
+.fin-gauge.is-stale {
+  filter: grayscale(0.75);
+  opacity: 0.72;
+}
+
+.fin-gauge-time.is-stale {
+  color: #dc2626;
+  font-weight: 600;
 }
 
 .fin-disclaimer {

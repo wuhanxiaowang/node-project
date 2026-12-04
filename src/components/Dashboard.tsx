@@ -196,7 +196,9 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
     };
   }, []);
 
-  const { indices, gold, news } = data;
+  const { gold, news } = data;
+  // 只在首页展示标记为 showOnHome 的标的，其余（如个股）只在大金融页面出现
+  const indices = data.indices.filter((item) => item.showOnHome);
 
   return (
     <main>

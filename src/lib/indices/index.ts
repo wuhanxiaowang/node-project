@@ -6,18 +6,22 @@ export interface IndexQuote {
   changePercent: number;
   decimals: number;
   updatedAt: string;
+  /** 是否显示在首页看板；false 表示只在大金融页面展示 */
+  showOnHome: boolean;
 }
 
 // 东方财富 secid：1=上交所，0=深交所，100=全球指数
 const INDEX_CONFIG = [
-  { secid: '1.000001', name: '上证指数', decimals: 2 },
-  { secid: '1.000688', name: '科创50', decimals: 2 },
-  { secid: '0.399006', name: '创业板指', decimals: 2 },
-  { secid: '100.KS11', name: '韩国KOSPI', decimals: 2 },
-  { secid: '1.588000', name: '科创50ETF华夏', decimals: 3 },
-  { secid: '1.588710', name: '科创半导体ETF', decimals: 3 },
-  { secid: '0.159583', name: '通信ETF', decimals: 3 },
-  { secid: '1.600584', name: '长电科技', decimals: 2 },
+  { secid: '1.000001', name: '上证指数', decimals: 2, showOnHome: true },
+  { secid: '1.000688', name: '科创50', decimals: 2, showOnHome: true },
+  { secid: '0.399006', name: '创业板指', decimals: 2, showOnHome: true },
+  { secid: '100.KS11', name: '韩国KOSPI', decimals: 2, showOnHome: true },
+  { secid: '1.588000', name: '科创50ETF华夏', decimals: 3, showOnHome: true },
+  { secid: '1.588710', name: '科创半导体ETF', decimals: 3, showOnHome: true },
+  { secid: '0.159583', name: '通信ETF', decimals: 3, showOnHome: true },
+  { secid: '1.600584', name: '长电科技', decimals: 2, showOnHome: true },
+  { secid: '1.603986', name: '兆易创新', decimals: 2, showOnHome: false },
+  { secid: '0.300502', name: '新易盛', decimals: 2, showOnHome: false },
 ] as const;
 
 const TRADING_REVALIDATE = 10;
@@ -100,6 +104,7 @@ export async function getIndices(): Promise<IndexQuote[]> {
         changePercent,
         decimals: config.decimals,
         updatedAt: new Date(timestamp * 1000).toISOString(),
+        showOnHome: config.showOnHome,
       });
     }
 

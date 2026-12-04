@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { getNewsById } from '@/lib/news';
 import { formatNewsTime } from '@/lib/news/format';
 
-export const revalidate = 300;
+export const revalidate = 3600;
 
 type NewsDetailProps = {
   params: Promise<{ id: string }>;

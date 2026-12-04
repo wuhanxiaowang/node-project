@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { getNews } from '@/lib/news';
 import { formatNewsTime } from '@/lib/news/format';
 
-export const revalidate = 300;
+export const revalidate = 3600;
 
 export default async function NewsPage() {
   const news = await getNews();

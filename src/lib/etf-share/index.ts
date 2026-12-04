@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { getSupabase } from '@/lib/supabase';
 
 /** 采集的宽基 ETF（含创业板），secid 前缀 1=上交所 0=深交所 */
 export const ETF_CONFIG = [
@@ -25,33 +25,6 @@ export interface EtfShareRecord {
 
 /** 数据库表名（在 Supabase SQL Editor 里创建，建表语句见 DEPLOY.md） */
 const TABLE = 'etf_share';
-
-let client: SupabaseClient | null = null;
-
-/**
- * 懒加载 Supabase 客户端。
- * 只在真正读写数据时才要求环境变量，避免构建阶段因缺凭证直接失败。
- */
-function getSupabase(): SupabaseClient {
-  const url = process.env.SUPABASE_URL;
-  // 新推荐 sb_secret_...（SUPABASE_SECRET_KEY），兼容旧版 JWT service_role（SUPABASE_SERVICE_ROLE_KEY）
-  const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) {
-    throw new Error(
-      '未配置 Supabase 环境变量，请在 .env.local（本地）或运行环境（线上）设置 SUPABASE_URL 与 SUPABASE_SECRET_KEY（或旧版 SUPABASE_SERVICE_ROLE_KEY）',
-    );
-  }
-  if (!client) {
-    client = createClient(url, key, {
-      auth: { persistSession: false, autoRefreshToken: false },
-      // 份额追踪需要每次拿到最新数据，禁用 Next 的服务端 fetch 缓存
-      global: {
-        fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }),
-      },
-    });
-  }
-  return client;
-}
 
 /** 抓取全部 ETF 当日份额，upsert 到 Supabase（同一天重复采集会覆盖） */
 export async function collectEtfShares(): Promise<{

@@ -1,11 +1,12 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { IndexQuote } from '@/lib/indices';
 import type { GoldQuote } from '@/lib/gold';
 import type { NewsItem } from '@/lib/news/types';
 import { formatNewsTime } from '@/lib/news/format';
+import { QuoteCollector } from '@/components/QuoteCollector';
 
 interface DashboardData {
   indices: IndexQuote[];
@@ -15,7 +16,7 @@ interface DashboardData {
   refreshedAt: number;
 }
 
-const REFRESH_MS = 10 * 1000;
+const REFRESH_MS = 30 * 1000;
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
 /** 行情时间距当前超过阈值即视为延迟；now=0 表示未挂载，不做判断（避免 hydration 不一致） */
@@ -46,60 +47,6 @@ function formatClock(iso: string): string {
   }).formatToParts(date);
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
   return `${get('year')}-${get('month')}-${get('day')} ${get('hour')}:${get('minute')}`;
-}
-
-/** 只取时分秒，用于「自动刷新」标识（精确到秒） */
-function formatSecondClock(timestamp: number): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(new Date(timestamp));
-}
-
-/** SVG 环形倒计时：进度随剩余时间连续变化，最后 3 秒加速闪烁提示 */
-function RefreshCountdown({ refreshedAt, intervalMs }: { refreshedAt: number; intervalMs: number }) {
-  const [remainingMs, setRemainingMs] = useState(intervalMs);
-
-  useEffect(() => {
-    const deadline = refreshedAt + intervalMs;
-    let frame = 0;
-
-    const tick = () => {
-      setRemainingMs(Math.max(0, deadline - Date.now()));
-      frame = window.requestAnimationFrame(tick);
-    };
-    frame = window.requestAnimationFrame(tick);
-
-    return () => window.cancelAnimationFrame(frame);
-  }, [refreshedAt, intervalMs]);
-
-  const radius = 8;
-  const circumference = 2 * Math.PI * radius;
-  const progress = Math.min(1, Math.max(0, remainingMs / intervalMs));
-  const seconds = Math.ceil(remainingMs / 1000);
-
-  return (
-    <span className="dashboard-refresh" title={`数据每 ${intervalMs / 1000} 秒自动更新`}>
-      <span className={`refresh-ring ${seconds <= 3 ? 'is-urgent' : ''}`} aria-hidden="true">
-        <svg viewBox="0 0 20 20">
-          <circle className="refresh-ring-track" cx="10" cy="10" r={radius} />
-          <circle
-            className="refresh-ring-arc"
-            cx="10"
-            cy="10"
-            r={radius}
-            strokeDasharray={circumference}
-            strokeDashoffset={circumference * (1 - progress)}
-          />
-        </svg>
-      </span>
-      <span className="refresh-seconds">{seconds}s</span>
-      <span className="refresh-timestamp">自动刷新 {formatSecondClock(refreshedAt)}</span>
-    </span>
-  );
 }
 
 function formatDateTime(iso: string): string {
@@ -153,7 +100,6 @@ function GoldCard({ gold }: { gold: GoldQuote | null }) {
 
 export function Dashboard({ initialData }: { initialData: DashboardData }) {
   const [data, setData] = useState<DashboardData>(initialData);
-  const [lastRefreshAt, setLastRefreshAt] = useState<number>(initialData.refreshedAt);
   // 挂载后才计算延迟，首屏保持 0 以匹配 SSR
   const [now, setNow] = useState(0);
 
@@ -163,37 +109,23 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
     return () => window.clearInterval(clock);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-
-    const refresh = async () => {
-      // 每次发起请求就重置倒计时，失败时也不会卡在 0
-      setLastRefreshAt(Date.now());
-      try {
-        const response = await fetch('/api/quotes', { cache: 'no-store' });
-        if (!response.ok) return;
-        const next = (await response.json()) as DashboardData;
-        if (!active) return;
-        // 接口抖动返回空时保留现有数据，避免把 SSR 的正常数据冲掉
-        setData((current) => ({
-          ...next,
-          indices: next.indices.length > 0 ? next.indices : current.indices,
-          gold: next.gold ?? current.gold,
-          news: next.news.length > 0 ? next.news : current.news,
-        }));
-      } catch {
-        // 刷新失败时保留现有数据，下次继续尝试
-      }
-    };
-
-    // 挂载后立即拉一次，避免首屏命中构建/ISR 缓存的空数据时要干等一个周期
-    void refresh();
-
-    const timer = window.setInterval(refresh, REFRESH_MS);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
+  // 读库函数：只从 /api/quotes 取展示数据，不触发任何第三方请求。
+  // 由 QuoteCollector 采集完成后回调，引用必须稳定，否则采集框的 effect 会反复重建。
+  const readFromStore = useCallback(async () => {
+    try {
+      const response = await fetch('/api/quotes', { cache: 'no-store' });
+      if (!response.ok) return;
+      const next = (await response.json()) as DashboardData;
+      // 库里暂时为空时保留现有数据，避免把 SSR 的正常数据冲掉
+      setData((current) => ({
+        ...next,
+        indices: next.indices.length > 0 ? next.indices : current.indices,
+        gold: next.gold ?? current.gold,
+        news: next.news.length > 0 ? next.news : current.news,
+      }));
+    } catch {
+      // 读库失败时保留现有数据，下次采集后继续尝试
+    }
   }, []);
 
   const { gold, news } = data;
@@ -205,7 +137,7 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
       <section className="dashboard-section" aria-labelledby="indices-heading">
         <div className="dashboard-heading">
           <h1 id="indices-heading">市场概览</h1>
-          <RefreshCountdown refreshedAt={lastRefreshAt} intervalMs={REFRESH_MS} />
+          <QuoteCollector intervalMs={REFRESH_MS} onCollected={readFromStore} label="行情采集" />
         </div>
 
         {indices.length === 0 ? (

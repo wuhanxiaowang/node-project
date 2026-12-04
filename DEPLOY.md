@@ -344,10 +344,35 @@ curl -s "http://127.0.0.1:3001/api/etf-share/collect"
 npm run etf:collect
 ```
 
+#### 回补沪市历史份额
+
+沪市 ETF（51/58 开头）可通过上交所官方接口 `query.sse.com.cn` 按任意历史交易日查询份额，能一次性回补过去几个月的曲线。**深市 ETF（159 开头）深交所只有当日快照，无法回补历史，只能从首次采集日起逐日累积。**
+
+本地执行回补脚本（参数为回补天数，需配 `.env.local`）：
+
+```bash
+node --env-file=.env.local scripts/backfill-etf-share.mjs 90
+```
+
+回补会按 `(code, trade_date)` upsert，与每日采集的数据自动去重覆盖，可安全重复执行。脚本会跳过周末、节假日和当日未发布数据的日期。
+
 注意：
 1. 首次部署后先手动访问一次 `/api/etf-share/collect`，确认返回 `{"ok":true,"count":9}` 再配定时任务
 2. `@supabase/supabase-js` 是纯 JS 依赖，没有 native 模块编译问题，构建/部署不再有 `better-sqlite3` 的坑
 3. 免费套餐有用量额度（数据库 500MB、每月 5GB 流量），每日 9 条记录远用不完
+
+### 行情采集与展示解耦
+
+首页/大金融的 10 个行情标的（指数、ETF、个股）已改为**采集与展示分离**：
+
+- **采集**：页面右上角的倒计时框每 30 秒调 `GET /api/quotes/collect`，拉东方财富并 upsert 写入 `quote_snapshot` 表（每标的一行，覆盖更新）
+- **展示**：`GET /api/quotes` 只从 `quote_snapshot` 表读取，**不再请求第三方**。前端采集成功后回调重读该接口刷新显示
+
+好处：东财偶发故障或限流时，页面仍显示库里最后一次成功的数据；多个用户/实例不再各自放大第三方请求。
+
+`quote_snapshot` 表已在 `supabase-setup.sql` 中定义（需先在 SQL Editor 执行建表）。东财拉取失败时采集接口返回 `{"ok":false}`，前端倒计时框显示「采集失败」，但展示数据保持上一次成功的值。
+
+> 采集周期 30 秒（可在 `src/components/Dashboard.tsx` 与 `FinanceBoard.tsx` 的 `REFRESH_MS` 调整）。东财数据本身在交易时段（北京 8:00-15:00）缓存 10 秒、其余时间缓存 1 小时；30 秒周期下每次采集都能拿到新数据，停盘时则读缓存、不打第三方。
 
 ---
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface HistoryData {
   dates: string[];
@@ -11,10 +11,30 @@ interface HistoryData {
 
 const COLORS = ['#dc2626', '#b45309', '#d97706', '#16a34a', '#0891b2', '#7c3aed', '#db2777', '#ca8a04', '#4f46e5'];
 
+/** 图表画布尺寸（viewBox 坐标系，实际显示由 CSS 拉伸） */
+const W = 920;
+const H = 440;
+const PAD = { left: 66, right: 24, top: 26, bottom: 56 };
+const PLOT_W = W - PAD.left - PAD.right;
+const PLOT_H = H - PAD.top - PAD.bottom;
+
+/** 把任意步长规整成 1/2/5×10^n 的漂亮刻度间隔 */
+function niceStep(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 1;
+  const exp = Math.floor(Math.log10(raw));
+  const pow = Math.pow(10, exp);
+  const frac = raw / pow;
+  const nice = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 5 ? 5 : 10;
+  return nice * pow;
+}
+
 export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
   const [data, setData] = useState<HistoryData>(initialData);
   const [message, setMessage] = useState('');
   const [collecting, setCollecting] = useState(false);
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
     fetch('/api/etf-share/history?days=365', { cache: 'no-store' })
@@ -42,6 +62,80 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
       setCollecting(false);
     }
   };
+
+  const dates = data.dates;
+  const n = dates.length;
+  const visible = useMemo(
+    () => data.series.filter((s) => !hidden.has(s.code)),
+    [data.series, hidden],
+  );
+  const colorOf = useMemo(() => {
+    const map = new Map<string, string>();
+    data.series.forEach((s, i) => map.set(s.code, COLORS[i % COLORS.length]));
+    return map;
+  }, [data.series]);
+
+  // 纵轴范围：仅根据当前显示的曲线计算，隐藏其他 ETF 后纵轴自动缩放
+  const { yMin, yMax, ticks } = useMemo(() => {
+    const vals: number[] = [];
+    for (const s of visible) for (const v of s.data) if (v != null) vals.push(v);
+    if (vals.length === 0) return { yMin: 0, yMax: 100, ticks: [0, 20, 40, 60, 80, 100] };
+    let min = Math.min(...vals);
+    let max = Math.max(...vals);
+    if (min === max) {
+      min = min * 0.9;
+      max = max * 1.1;
+    } else {
+      const pad = (max - min) * 0.08;
+      min -= pad;
+      max += pad;
+    }
+    const step = niceStep((max - min) / 5);
+    const lo = Math.floor(min / step) * step;
+    const hi = Math.ceil(max / step) * step;
+    const list: number[] = [];
+    for (let v = lo; v <= hi + step * 0.001; v += step) list.push(Number(v.toFixed(4)));
+    return { yMin: lo, yMax: hi, ticks: list };
+  }, [visible]);
+
+  const xFor = (i: number) => (n <= 1 ? PAD.left + PLOT_W / 2 : PAD.left + (i / (n - 1)) * PLOT_W);
+  const yFor = (v: number) => PAD.top + PLOT_H - ((v - yMin) / (yMax - yMin || 1)) * PLOT_H;
+
+  // 日期太多时横轴标签抽样显示
+  const labelIndexes = useMemo(() => {
+    const set = new Set<number>();
+    if (n === 0) return set;
+    const step = Math.max(1, Math.ceil(n / 9));
+    for (let i = 0; i < n; i += step) set.add(i);
+    if (n > 1) set.add(n - 1);
+    return set;
+  }, [n]);
+
+  const handleMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!svgRef.current || n === 0) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * W;
+    let idx = Math.round(((x - PAD.left) / PLOT_W) * (n - 1));
+    idx = Math.max(0, Math.min(n - 1, idx));
+    setHoverIndex(idx);
+  };
+
+  const toggle = (code: string) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  };
+
+  const hoverItems =
+    hoverIndex != null
+      ? visible
+          .map((s) => ({ s, value: s.data[hoverIndex] ?? null }))
+          .filter((x) => x.value != null)
+          .sort((a, b) => (b.value as number) - (a.value as number))
+      : [];
 
   return (
     <main>
@@ -74,22 +168,163 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
           暂无历史数据。点击「立即采集」开始记录，或通过定时任务每日自动采集。
         </div>
       ) : (
-        <div className="share-chart-wrap">
-          {data.series.map((s, i) => (
-            <div className="share-chart" key={s.code}>
-              <div className="share-chart-head">
-                <span className="share-name">{s.name}</span>
-                <span className="share-latest">
-                  {(() => {
-                    const vals = s.data.filter((v): v is number => v !== null);
-                    return vals.length ? `${vals[vals.length - 1].toFixed(2)} 亿份` : '--';
-                  })()}
-                </span>
+        <>
+          <div className="share-trend-head">
+            <span className="share-trend-title">每日份额变化</span>
+            <span className="share-trend-unit">单位：亿份</span>
+            {n < 2 && <span className="share-trend-hint">每天采集后曲线会逐日延长</span>}
+          </div>
+
+          <div className="share-trend-wrap">
+            <svg
+              ref={svgRef}
+              className="share-trend-svg"
+              viewBox={`0 0 ${W} ${H}`}
+              preserveAspectRatio="xMidYMid meet"
+              role="img"
+              aria-label="ETF 每日份额折线图，横轴为日期，纵轴为份额亿份"
+              onMouseMove={handleMove}
+              onMouseLeave={() => setHoverIndex(null)}
+            >
+              {/* 横向网格 + 纵轴刻度 */}
+              {ticks.map((t) => (
+                <g key={`y-${t}`}>
+                  <line x1={PAD.left} x2={W - PAD.right} y1={yFor(t)} y2={yFor(t)} className="chart-grid" />
+                  <text x={PAD.left - 10} y={yFor(t)} textAnchor="end" dominantBaseline="central" className="chart-axis-label">
+                    {t}
+                  </text>
+                </g>
+              ))}
+
+              {/* 纵向网格 + 横轴日期标签 */}
+              {dates.map((d, i) =>
+                labelIndexes.has(i) ? (
+                  <g key={`x-${d}`}>
+                    <line x1={xFor(i)} x2={xFor(i)} y1={PAD.top} y2={PAD.top + PLOT_H} className="chart-grid-vertical" />
+                    <text x={xFor(i)} y={PAD.top + PLOT_H + 20} textAnchor="middle" className="chart-axis-label">
+                      {d.slice(5)}
+                    </text>
+                  </g>
+                ) : null,
+              )}
+
+              {/* 坐标轴 */}
+              <line x1={PAD.left} x2={PAD.left} y1={PAD.top} y2={PAD.top + PLOT_H} className="chart-axis" />
+              <line x1={PAD.left} x2={W - PAD.right} y1={PAD.top + PLOT_H} y2={PAD.top + PLOT_H} className="chart-axis" />
+
+              {/* 每个 ETF 一条折线，null 值处断开 */}
+              {visible.map((s) => {
+                const color = colorOf.get(s.code) ?? '#92400e';
+                const segments: { x: number; y: number }[][] = [];
+                let current: { x: number; y: number }[] = [];
+                s.data.forEach((v, i) => {
+                  if (v == null) {
+                    if (current.length) segments.push(current);
+                    current = [];
+                  } else {
+                    current.push({ x: xFor(i), y: yFor(v) });
+                  }
+                });
+                if (current.length) segments.push(current);
+
+                return (
+                  <g key={s.code}>
+                    {segments.map((seg, si) => (
+                      <polyline
+                        key={si}
+                        points={seg.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth="2.2"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
+                    {segPoints(s.data, xFor, yFor).map((p, pi) => (
+                      <circle key={pi} cx={p.x} cy={p.y} r="2.6" fill={color} vectorEffect="non-scaling-stroke" />
+                    ))}
+                  </g>
+                );
+              })}
+
+              {/* 悬停竖线 + 强调圆点 */}
+              {hoverIndex != null && (
+                <g>
+                  <line
+                    x1={xFor(hoverIndex)}
+                    x2={xFor(hoverIndex)}
+                    y1={PAD.top}
+                    y2={PAD.top + PLOT_H}
+                    className="chart-crosshair"
+                  />
+                  {visible.map((s) => {
+                    const v = s.data[hoverIndex];
+                    if (v == null) return null;
+                    return (
+                      <circle
+                        key={s.code}
+                        cx={xFor(hoverIndex)}
+                        cy={yFor(v)}
+                        r="5"
+                        fill="#ffffff"
+                        stroke={colorOf.get(s.code) ?? '#92400e'}
+                        strokeWidth="2.5"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    );
+                  })}
+                </g>
+              )}
+            </svg>
+
+            {hoverIndex != null && hoverItems.length > 0 && (
+              <div
+                className="share-tooltip"
+                style={{ left: `clamp(8px, ${((xFor(hoverIndex) / W) * 100).toFixed(2)}%, calc(100% - 190px))` }}
+              >
+                <div className="share-tooltip-date">{dates[hoverIndex]}</div>
+                {hoverItems.map(({ s, value }) => (
+                  <div className="share-tooltip-row" key={s.code}>
+                    <span className="share-tooltip-dot" style={{ background: colorOf.get(s.code) }} />
+                    <span className="share-tooltip-name">{s.name}</span>
+                    <span className="share-tooltip-value">{(value as number).toFixed(2)}</span>
+                  </div>
+                ))}
               </div>
-              <Sparkline values={s.data} color={COLORS[i % COLORS.length]} />
+            )}
+          </div>
+
+          {/* 图例：点击可显示/隐藏对应曲线，纵轴随之自适应 */}
+          <div className="share-legend">
+            <div className="share-legend-bar">
+              <span className="share-legend-caption">点击图例可切换曲线</span>
+              {hidden.size > 0 && (
+                <button className="share-legend-reset" onClick={() => setHidden(new Set())}>
+                  全部显示
+                </button>
+              )}
             </div>
-          ))}
-        </div>
+            <div className="share-legend-items">
+              {data.series.map((s, i) => {
+                const isHidden = hidden.has(s.code);
+                const latest = [...s.data].reverse().find((v) => v != null) as number | undefined;
+                return (
+                  <button
+                    key={s.code}
+                    className={`share-legend-item${isHidden ? ' is-hidden' : ''}`}
+                    onClick={() => toggle(s.code)}
+                    aria-pressed={!isHidden}
+                  >
+                    <span className="share-legend-swatch" style={{ background: COLORS[i % COLORS.length] }} />
+                    <span className="share-legend-name">{s.name}</span>
+                    <span className="share-legend-value">{latest != null ? latest.toFixed(2) : '--'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
       )}
 
       <p className="fin-disclaimer">
@@ -100,26 +335,13 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
   );
 }
 
-function Sparkline({ values, color }: { values: (number | null)[]; color: string }) {
-  const nums = values.filter((v): v is number => v !== null);
-  if (nums.length < 2) return <div className="sparkline-empty">数据不足</div>;
-
-  const width = 300;
-  const height = 60;
-  const min = Math.min(...nums);
-  const max = Math.max(...nums);
-  const range = max - min || 1;
-  const points = nums
-    .map((v, i) => {
-      const x = (i / (nums.length - 1)) * width;
-      const y = height - ((v - min) / range) * height;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-
-  return (
-    <svg className="sparkline" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
-      <polyline points={points} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
+/** 把数据列转成可绘制的点（跳过 null） */
+function segPoints(
+  data: (number | null)[],
+  xFor: (i: number) => number,
+  yFor: (v: number) => number,
+): { x: number; y: number }[] {
+  return data
+    .map((v, i) => (v == null ? null : { x: xFor(i), y: yFor(v) }))
+    .filter((p): p is { x: number; y: number } => p != null);
 }

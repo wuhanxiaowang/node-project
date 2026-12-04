@@ -1,3 +1,5 @@
+import { loadQuoteSnapshot } from '@/lib/quotes-store';
+
 export interface IndexQuote {
   code: string;
   name: string;
@@ -58,10 +60,12 @@ interface EastMoneyBatchResponse {
   } | null;
 }
 
-// 进程内缓存上次成功结果：东方财富偶发限流/网络抖动时回退，避免页面闪成空
-let lastGoodIndices: IndexQuote[] = [];
-
-export async function getIndices(): Promise<IndexQuote[]> {
+/**
+ * 唯一采集入口：从东方财富批量接口拉取实时行情。
+ * 不读库、不写库——由 /api/quotes/collect 决定落库。
+ * 拉取失败返回空数组，由调用方决定是否保留库里的旧数据。
+ */
+export async function fetchIndicesFromEastMoney(): Promise<IndexQuote[]> {
   const revalidate = getRevalidate();
   const secids = INDEX_CONFIG.map((config) => config.secid).join(',');
   // fltt=2 直接返回换算好的价格/涨跌幅，不再按指数、ETF 分别缩放
@@ -73,12 +77,11 @@ export async function getIndices(): Promise<IndexQuote[]> {
       next: { revalidate },
       signal: AbortSignal.timeout(10000),
     });
-
-    if (!response.ok) return lastGoodIndices;
+    if (!response.ok) return [];
 
     const json = (await response.json()) as EastMoneyBatchResponse;
     const diff = json.data?.diff;
-    if (!Array.isArray(diff)) return lastGoodIndices;
+    if (!Array.isArray(diff)) return [];
 
     const bySecid = new Map(diff.map((item) => [`${item.f13}.${item.f12}`, item]));
     const results: IndexQuote[] = [];
@@ -108,9 +111,16 @@ export async function getIndices(): Promise<IndexQuote[]> {
       });
     }
 
-    if (results.length > 0) lastGoodIndices = results;
-    return results.length > 0 ? results : lastGoodIndices;
+    return results;
   } catch {
-    return lastGoodIndices;
+    return [];
   }
+}
+
+/**
+ * 展示入口：从 Supabase 快照表读行情。
+ * 采集与展示彻底解耦——前端只读库，不再直接触发东财请求。
+ */
+export async function getIndices(): Promise<IndexQuote[]> {
+  return loadQuoteSnapshot();
 }

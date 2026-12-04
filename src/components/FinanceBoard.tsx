@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { IndexQuote } from '@/lib/indices';
+import { QuoteCollector } from '@/components/QuoteCollector';
 
 interface FinanceData {
   indices: IndexQuote[];
@@ -9,7 +10,7 @@ interface FinanceData {
   refreshedAt: number;
 }
 
-const REFRESH_MS = 10 * 1000;
+const REFRESH_MS = 30 * 1000;
 const MAX_BAR_PERCENT = 5;
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
@@ -25,16 +26,6 @@ function formatNumber(value: number, decimals = 2): string {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-}
-
-function formatClock(timestamp: number, withSeconds = false): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    timeZone: 'Asia/Shanghai',
-    hour: '2-digit',
-    minute: '2-digit',
-    ...(withSeconds ? { second: '2-digit' } : {}),
-    hour12: false,
-  }).format(new Date(timestamp));
 }
 
 function formatQuoteTime(iso: string): string {
@@ -106,7 +97,6 @@ function QuoteGauge({ quote, stale }: { quote: IndexQuote; stale: boolean }) {
 
 export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
   const [data, setData] = useState<FinanceData>(initialData);
-  const [refreshedAt, setRefreshedAt] = useState<number>(initialData.refreshedAt);
   // 挂载后才计算延迟，首屏保持 0 以匹配 SSR
   const [now, setNow] = useState(0);
 
@@ -116,33 +106,20 @@ export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
     return () => window.clearInterval(clock);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-
-    const refresh = async () => {
-      try {
-        const response = await fetch('/api/quotes', { cache: 'no-store' });
-        if (!response.ok) return;
-        const payload = (await response.json()) as FinanceData & { indices: IndexQuote[] };
-        if (!active) return;
-        // 接口抖动返回空时保留现有数据，避免把 SSR 的正常数据冲掉
-        setData((current) => ({
-          ...current,
-          indices: payload.indices.length > 0 ? payload.indices : current.indices,
-        }));
-        setRefreshedAt(payload.refreshedAt);
-      } catch {
-        // 保留现有数据，等下一轮重试
-      }
-    };
-
-    // 挂载即拉一次，避免首屏命中构建缓存的空数据
-    void refresh();
-    const timer = window.setInterval(refresh, REFRESH_MS);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
+  // 读库函数：只从 /api/quotes 取展示数据，由采集框回调触发
+  const readFromStore = useCallback(async () => {
+    try {
+      const response = await fetch('/api/quotes', { cache: 'no-store' });
+      if (!response.ok) return;
+      const payload = (await response.json()) as FinanceData & { indices: IndexQuote[] };
+      // 库里暂时为空时保留现有数据，避免把 SSR 的正常数据冲掉
+      setData((current) => ({
+        ...current,
+        indices: payload.indices.length > 0 ? payload.indices : current.indices,
+      }));
+    } catch {
+      // 读库失败时保留现有数据，下次采集后继续尝试
+    }
   }, []);
 
   // 大金融只展示个股：secid 沪市 1.6 / 深市 0.000、0.002、0.300、0.301
@@ -167,10 +144,7 @@ export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
           <h1 className="fin-title">大金融</h1>
           <p className="fin-subtitle">沪深个股实时行情，聚焦持仓的价格变化</p>
         </div>
-        <div className="fin-status" title="数据每 10 秒自动更新">
-          <span className="status-dot" aria-hidden="true" />
-          <span>更新于 {formatClock(refreshedAt, true)}</span>
-        </div>
+        <QuoteCollector intervalMs={REFRESH_MS} onCollected={readFromStore} label="行情采集" />
       </div>
 
       <div className="fin-summary">

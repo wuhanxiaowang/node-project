@@ -5,7 +5,7 @@ import { getNews } from '@/lib/news';
 
 export const runtime = 'nodejs';
 
-// 客户端每 10 秒轮询；各数据源内部已有自己的缓存判断
+// 客户端每 30 秒轮询；各数据源内部已有自己的缓存判断
 export async function GET() {
   const [indices, gold, news] = await Promise.all([getIndices(), getGoldPrice(), getNews(8)]);
 

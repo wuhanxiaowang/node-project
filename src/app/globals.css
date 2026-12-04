@@ -718,8 +718,45 @@ a {
   color: var(--color-muted-foreground);
 }
 
+/* 行情采集控制器（采集与展示解耦：到点拉东财落库） */
+.quote-collector {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-card);
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-collector.is-failed {
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.quote-collector .refresh-ring-arc {
+  stroke: var(--color-secondary);
+}
+
+.quote-collector.is-failed .refresh-ring-arc {
+  stroke: #dc2626;
+}
+
+.refresh-ring.is-collecting .refresh-ring-arc {
+  animation: refresh-urgent 0.8s ease-in-out infinite;
+}
+
+.collector-label {
+  color: inherit;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .refresh-ring.is-urgent .refresh-ring-arc {
+  .refresh-ring.is-urgent .refresh-ring-arc,
+  .refresh-ring.is-collecting .refresh-ring-arc {
     animation: none;
   }
 }
@@ -1475,59 +1512,205 @@ a {
   color: #b91c1c;
 }
 
-.share-chart-wrap {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 16px;
+/* 份额折线图 */
+.share-trend-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 4px 0 12px;
 }
 
-.share-chart {
-  padding: 18px 20px;
+.share-trend-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--color-primary-deep);
+}
+
+.share-trend-unit {
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+}
+
+.share-trend-hint {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--color-secondary);
+}
+
+.share-trend-wrap {
+  position: relative;
+  padding: 14px 10px 6px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
   background: var(--color-card);
   box-shadow: var(--shadow-soft);
 }
 
-.share-chart-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+.share-trend-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
 }
 
-.share-name {
-  font-family: var(--font-display);
-  font-size: 16px;
+.chart-grid {
+  stroke: var(--color-border);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+.chart-grid-vertical {
+  stroke: var(--color-border);
+  stroke-width: 0.6;
+  stroke-dasharray: 2 5;
+  opacity: 0.6;
+}
+
+.chart-axis {
+  stroke: var(--color-border);
+  stroke-width: 1.2;
+}
+
+.chart-axis-label {
+  fill: var(--color-muted-foreground);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-crosshair {
+  stroke: var(--color-primary);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  opacity: 0.5;
+}
+
+.share-tooltip {
+  position: absolute;
+  top: 20px;
+  min-width: 180px;
+  max-width: 220px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+  box-shadow: var(--shadow-soft);
+  pointer-events: none;
+  z-index: 5;
+}
+
+.share-tooltip-date {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-primary-deep);
+  margin-bottom: 6px;
+}
+
+.share-tooltip-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.share-tooltip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.share-tooltip-name {
+  flex: 1;
+  color: var(--color-muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-tooltip-value {
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: var(--color-primary-deep);
 }
 
-.share-latest {
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-secondary);
+.share-legend {
+  margin-top: 14px;
+  padding: 14px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-card);
 }
 
-.sparkline {
-  display: block;
-  width: 100%;
-  height: 60px;
-}
-
-.sparkline-empty {
-  height: 60px;
+.share-legend-bar {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.share-legend-caption {
   font-size: 12px;
   color: var(--color-muted-foreground);
 }
 
+.share-legend-reset {
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--color-secondary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.share-legend-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.share-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.share-legend-item:hover {
+  border-color: var(--color-secondary);
+}
+
+.share-legend-item.is-hidden {
+  opacity: 0.4;
+}
+
+.share-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.share-legend-name {
+  color: var(--color-primary-deep);
+}
+
+.share-legend-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--color-secondary);
+}
+
 @media (max-width: 640px) {
-  .share-chart-wrap { grid-template-columns: 1fr; }
+  .share-trend-hint { display: none; }
+  .share-tooltip { min-width: 150px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -97,7 +97,7 @@ async function fetchNewsNow(source: NewsSource, limit: number): Promise<RawNewsI
   const url = `https://newsnow.busiyi.world/api/s?id=${encodeURIComponent(source.id)}&latest`;
   const response = await fetch(url, {
     headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
-    next: { revalidate: 300 },
+    next: { revalidate: 3600 },
     signal: AbortSignal.timeout(10000),
   });
 
@@ -138,7 +138,7 @@ async function fetchRss(source: NewsSource, limit: number): Promise<RawNewsItem[
       'User-Agent': USER_AGENT,
       Accept: 'application/rss+xml, application/xml, text/xml, */*',
     },
-    next: { revalidate: 300 },
+    next: { revalidate: 3600 },
     signal: AbortSignal.timeout(10000),
   });
 

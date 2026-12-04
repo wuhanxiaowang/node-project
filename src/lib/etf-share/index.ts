@@ -98,16 +98,24 @@ export async function getEtfShareHistory(days = 365): Promise<{
   /** 未配置凭证或查询失败时的提示，正常为空字符串 */
   error?: string;
 }> {
-  let data: unknown[];
+  type Row = { code: string; name: string; category: string; share: number; trade_date: string };
+  const rows: Row[] = [];
   try {
     const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-    const result = await getSupabase()
-      .from(TABLE)
-      .select('code,name,category,share,trade_date')
-      .gte('trade_date', since)
-      .order('trade_date', { ascending: true });
-    if (result.error) throw new Error(result.error.message);
-    data = result.data ?? [];
+    // Supabase PostgREST 单次最多返回 1000 条，完整两年数据需要分页读取
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      const result = await getSupabase()
+        .from(TABLE)
+        .select('code,name,category,share,trade_date')
+        .gte('trade_date', since)
+        .order('trade_date', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (result.error) throw new Error(result.error.message);
+      const page = (result.data ?? []) as Row[];
+      rows.push(...page);
+      if (page.length < pageSize) break;
+    }
   } catch (err) {
     // 优雅降级：未配置 Supabase 时页面仍可打开，只是显示空状态
     return {
@@ -117,8 +125,6 @@ export async function getEtfShareHistory(days = 365): Promise<{
     };
   }
 
-  type Row = { code: string; name: string; category: string; share: number; trade_date: string };
-  const rows = data as Row[];
   const dates = [...new Set(rows.map((r) => r.trade_date))].sort();
   const byCode = new Map<string, Row[]>();
   for (const row of rows) {

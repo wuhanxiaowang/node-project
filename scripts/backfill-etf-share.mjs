@@ -86,12 +86,27 @@ async function fetchSseShares(date) {
   return map;
 }
 
+/** 网络抖动重试：最多 3 次，间隔递增，避免长周期回补因单次失败缺数据 */
+async function fetchSseSharesWithRetry(date) {
+  let lastError;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      return await fetchSseShares(date);
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
+    }
+  }
+  throw lastError;
+}
+
 const dates = recentDates(DAYS);
 console.log(`准备回补 ${dates.length} 个交易日（近 ${DAYS} 天），沪市 ${SSE_ETFS.length} 只 ETF`);
 
 let totalRecords = 0;
 let successDays = 0;
 let batch = [];
+const failedDates = [];
 
 /** 批量 upsert 并清空缓冲区 */
 async function flush() {
@@ -108,7 +123,7 @@ async function flush() {
 for (let i = 0; i < dates.length; i++) {
   const date = dates[i];
   try {
-    const shares = await fetchSseShares(date);
+    const shares = await fetchSseSharesWithRetry(date);
     if (shares.size === 0) {
       // 非交易日（节假日）或当日数据尚未发布，跳过
       continue;
@@ -126,19 +141,26 @@ for (let i = 0; i < dates.length; i++) {
       });
     }
     successDays++;
-    process.stdout.write(`\r进度 ${i + 1}/${dates.length}  交易日 ${date}  已获取 ${shares.size} 只`);
+    // 每处理 20 个日期输出一次，避免长周期回补日志爆炸
+    if ((i + 1) % 20 === 0 || i === dates.length - 1) {
+      console.log(`进度 ${i + 1}/${dates.length}：已记录 ${successDays} 个交易日，当前 ${date}`);
+    }
   } catch (error) {
-    console.error(`\n✗ ${date}: ${error.message}`);
+    failedDates.push(date);
+    console.error(`✗ ${date}: ${error.message}（重试 3 次仍失败）`);
   }
   // 每 20 天批量 upsert 一次，减少接口调用
   if (batch.length >= 20 * SSE_ETFS.length) await flush();
-  // 轻微延迟，避免被上交所限流
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // 延迟 500ms，降低被上交所限流的概率
+  await new Promise((resolve) => setTimeout(resolve, 500));
 }
 
 // 兜底：写入最后不足一批的数据
 await flush();
 
-console.log(`\n\n完成：${successDays} 个交易日，写入 ${totalRecords} 条记录`);
+console.log(`\n完成：${successDays} 个交易日，写入 ${totalRecords} 条记录`);
+if (failedDates.length > 0) {
+  console.log(`失败日期 ${failedDates.length} 个：${failedDates.join(', ')}`);
+}
 const { count } = await supabase.from('etf_share').select('*', { count: 'exact', head: true });
 console.log(`Supabase 当前总记录数：${count}`);

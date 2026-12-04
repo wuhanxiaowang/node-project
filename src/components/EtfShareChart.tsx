@@ -10,6 +10,8 @@ interface HistoryData {
 }
 
 const COLORS = ['#dc2626', '#b45309', '#d97706', '#16a34a', '#0891b2', '#7c3aed', '#db2777', '#ca8a04', '#4f46e5'];
+/** 覆盖 2024-09-24 至今的历史份额 */
+const HISTORY_DAYS = 1000;
 
 /** 图表画布尺寸（viewBox 坐标系，实际显示由 CSS 拉伸） */
 const W = 920;
@@ -37,7 +39,7 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
-    fetch('/api/etf-share/history?days=365', { cache: 'no-store' })
+    fetch(`/api/etf-share/history?days=${HISTORY_DAYS}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((next) => next && setData(next))
       .catch(() => {});
@@ -51,7 +53,7 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
       const result = await response.json();
       if (result.ok) {
         setMessage(`采集成功：${result.count} 只 ETF，交易日 ${result.tradeDate}`);
-        const history = await fetch('/api/etf-share/history?days=365', { cache: 'no-store' }).then((r) => r.json());
+        const history = await fetch('/api/etf-share/history?days=${HISTORY_DAYS}', { cache: 'no-store' }).then((r) => r.json());
         setData(history);
       } else {
         setMessage(`采集失败：${result.error}`);
@@ -161,6 +163,8 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
         <span>已记录 <strong>{data.dates.length}</strong> 个交易日</span>
         <span className="fin-summary-divider" aria-hidden="true" />
         <span>跟踪 <strong>{data.series.length}</strong> 只 ETF</span>
+        <span className="fin-summary-divider" aria-hidden="true" />
+        <span>{dates[0]} 至 {dates[dates.length - 1]}</span>
       </div>
 
       {data.dates.length === 0 ? (
@@ -202,7 +206,7 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
                   <g key={`x-${d}`}>
                     <line x1={xFor(i)} x2={xFor(i)} y1={PAD.top} y2={PAD.top + PLOT_H} className="chart-grid-vertical" />
                     <text x={xFor(i)} y={PAD.top + PLOT_H + 20} textAnchor="middle" className="chart-axis-label">
-                      {d.slice(5)}
+                      {dates[0].slice(0, 4) === dates[dates.length - 1].slice(0, 4) ? d.slice(5) : d.slice(2)}
                     </text>
                   </g>
                 ) : null,

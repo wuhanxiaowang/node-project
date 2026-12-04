@@ -30,3 +30,12 @@ yarn-error.log*
 
 # workbuddy
 .workbuddy/
+
+# 废弃的 SQLite 运行时数据（已迁移 Supabase，本地保留但不提交）
+/data/*.db
+/data/*.db-shm
+/data/*.db-wal
+
+# generated analysis reports
+*-analysis-*.html
+*trend-*.html

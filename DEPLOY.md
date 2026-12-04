@@ -249,6 +249,106 @@ docker run -d --name node-project -p 3000:3000 \
 
 注意：不要在服务运行中删除 `.next`，否则正在请求的资源会 404。
 
+### ETF 份额追踪（Supabase 数据库）
+
+`/etf-share` 页面追踪 9 只核心宽基/创业板 ETF 的每日份额，数据存在 **Supabase（免费 PostgreSQL 云库）**。数据存在云端，不再有本地 `.db` 文件——重新构建、换服务器、容器重建都不会丢失历史。
+
+#### 第一步：创建 Supabase 项目并建表
+
+1. 打开 https://supabase.com ，免费注册并新建一个 Project（选免费套餐即可，区域建议选离你近的，如 Singapore）。
+2. 进入项目 → 左侧 **SQL Editor** → 新建查询，粘贴下面建表语句并执行：
+
+```sql
+create table if not exists public.etf_share (
+  code          text        not null,
+  name          text        not null,
+  category      text        not null,
+  share         double precision not null,
+  trade_date    text        not null,
+  collected_at  text        not null,
+  primary key (code, trade_date)
+);
+
+create index if not exists idx_etf_share_trade_date on public.etf_share (trade_date);
+
+-- 开启行级安全，但 service_role 密钥会绕过 RLS，服务端可正常读写
+alter table public.etf_share enable row level security;
+```
+
+`primary key (code, trade_date)` 保证同一天同一只 ETF 只有一条记录，重复采集会覆盖（upsert）。
+
+#### 第二步：拿到两个凭证
+
+**项目地址**：打开项目 → 点 **Connect** 按钮 → 弹窗里显示 `https://xxxx.supabase.co`，复制。
+
+**服务端密钥**：左侧栏底部 **Project Settings**（齿轮）→ **API Keys**，里面有几类 key：
+
+| 界面名称 | 样子 | 是否使用 |
+|----------|------|----------|
+| Publishable key | `sb_publishable_...` | ❌ 权限低，不要用 |
+| **Secret key** | `sb_secret_...` | ✅ **推荐，用这个** |
+| anon key（旧） | `eyJ...` 长串 | ❌ 不要用 |
+| service_role key（旧） | `eyJ...` 长串 | ✅ 兼容，但推荐上面的新版 |
+
+对应关系：
+
+| 用途 | 环境变量名 | 取值 |
+|------|-----------|------|
+| 项目地址 | `SUPABASE_URL` | `https://xxxx.supabase.co` |
+| 服务端密钥 | `SUPABASE_SECRET_KEY` | `sb_secret_...`（新版） |
+| 或（旧版兼容） | `SUPABASE_SERVICE_ROLE_KEY` | `eyJ...` 开头的 service_role JWT |
+
+> 新版 Dashboard 已没有单独的 Settings → API 页面，密钥统一在 **Settings → API Keys**。代码对新旧密钥都兼容，二选一填即可。
+>
+> ⚠️ Secret key / service_role 拥有管理员权限、绕过 RLS，**只能放服务端环境变量**，绝不能提交到 Git、绝不能写进前端代码，也不要加 `NEXT_PUBLIC_` 前缀。旧 JWT 版官方计划 2027 年初弃用，优先用 `sb_secret_...`。
+
+#### 第三步：配置环境变量
+
+- **本地开发**：在项目根目录建 `.env.local`（已被 gitignore），填入：
+
+```
+SUPABASE_URL=https://xxxx.supabase.co
+SUPABASE_SECRET_KEY=sb_secret_xxxxxxxx
+# 若用旧版 JWT service_role key，改成填这一行：
+# SUPABASE_SERVICE_ROLE_KEY=eyJhbGciOi...
+```
+
+- **线上 1Panel**：运行环境 → 环境变量，添加同名两项。若用 Docker/systemd，同样通过环境变量注入。
+
+配好后重启服务，访问 `/etf-share`，点「立即采集」应返回 `采集成功：9 只 ETF`。
+
+#### 定时任务
+
+采集通过 HTTP 接口触发，不需要宿主机装 Node：
+
+```
+GET http://127.0.0.1:<主机端口>/api/etf-share/collect
+```
+
+`<主机端口>` 是 1Panel 运行环境的端口映射（比如 `3001`）。
+
+**1Panel 计划任务**（推荐）：系统 → 计划任务 → Shell 脚本，Cron 填 `0 16 * * 1-5`（交易日 16:00），脚本：
+
+```bash
+curl -s "http://127.0.0.1:3001/api/etf-share/collect"
+```
+
+**宝塔/裸服务器 cron**：
+```
+0 16 * * 1-5 curl -s "http://127.0.0.1:3001/api/etf-share/collect" >> /var/log/etf-collect.log 2>&1
+```
+
+**本地开发**可直接跑脚本（需先配 `.env.local`，脚本会读环境变量）：
+
+```bash
+npm run etf:collect
+```
+
+注意：
+1. 首次部署后先手动访问一次 `/api/etf-share/collect`，确认返回 `{"ok":true,"count":9}` 再配定时任务
+2. `@supabase/supabase-js` 是纯 JS 依赖，没有 native 模块编译问题，构建/部署不再有 `better-sqlite3` 的坑
+3. 免费套餐有用量额度（数据库 500MB、每月 5GB 流量），每日 9 条记录远用不完
+
 ---
 
 ## 8. 常见问题

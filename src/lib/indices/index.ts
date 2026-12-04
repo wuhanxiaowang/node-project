@@ -17,6 +17,7 @@ const INDEX_CONFIG = [
   { secid: '1.588000', name: '科创50ETF华夏', decimals: 3 },
   { secid: '1.588710', name: '科创半导体ETF', decimals: 3 },
   { secid: '0.159583', name: '通信ETF', decimals: 3 },
+  { secid: '1.600584', name: '长电科技', decimals: 2 },
 ] as const;
 
 const TRADING_REVALIDATE = 10;

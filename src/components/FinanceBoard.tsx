@@ -52,10 +52,20 @@ function formatQuoteTime(iso: string): string {
   }).format(date);
 }
 
-function groupOf(code: string): 'a-share' | 'global' | 'etf' {
+function groupOf(code: string): 'a-share' | 'global' | 'etf' | 'stock' {
   const number = code.split('.')[1] ?? '';
   if (number.startsWith('588') || number.startsWith('159')) return 'etf';
   if (code.startsWith('100.')) return 'global';
+  // 个股：沪市 6 开头、深市 000/002/300/301 开头；创业板指 399 不属于个股
+  if (
+    code.startsWith('1.6') ||
+    code.startsWith('0.000') ||
+    code.startsWith('0.002') ||
+    code.startsWith('0.300') ||
+    code.startsWith('0.301')
+  ) {
+    return 'stock';
+  }
   return 'a-share';
 }
 
@@ -63,6 +73,7 @@ const GROUPS = [
   { key: 'a-share', label: 'A 股指数', hint: '上海 · 深圳' },
   { key: 'global', label: '海外指数', hint: '亚洲市场' },
   { key: 'etf', label: '交易型基金', hint: 'ETF' },
+  { key: 'stock', label: '个股', hint: '沪深个股' },
 ] as const;
 
 const RING_RADIUS = 52;

@@ -61,16 +61,16 @@ export function QuoteCollector({
     };
   }, [intervalMs, onCollected]);
 
-  // 倒计时动画独立于采集请求，保证进度条连续
+  // 倒计时按 250ms 更新即可，避免 requestAnimationFrame 每帧触发 React 重渲染
   useEffect(() => {
     if (!lastCollectAt) return;
-    let frame = 0;
     const tick = () => {
-      setRemainingMs(Math.max(0, lastCollectAt + intervalMs - Date.now()));
-      frame = window.requestAnimationFrame(tick);
+      const next = Math.max(0, lastCollectAt + intervalMs - Date.now());
+      setRemainingMs((current) => (Math.abs(current - next) >= 200 ? next : current));
     };
-    frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
+    tick();
+    const timer = window.setInterval(tick, 250);
+    return () => window.clearInterval(timer);
   }, [lastCollectAt, intervalMs]);
 
   const radius = 8;

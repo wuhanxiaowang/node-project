@@ -1,0 +1,10 @@
+/**
+ * Next.js 服务启动钩子（src 目录下，Next 15+ 原生支持）。
+ * 只在 Node.js runtime 注册服务端定时器，Edge runtime 直接跳过。
+ */
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+
+  const { startScheduler } = await import('@/lib/scheduler');
+  startScheduler();
+}

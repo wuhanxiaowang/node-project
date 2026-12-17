@@ -43,6 +43,10 @@ function fromRow(row: SnapshotRow): IndexQuote {
   };
 }
 
+/** 最近采集时间缓存，避免状态接口每次都打 Supabase */
+let lastCollectedCache: { value: string | null; at: number } | null = null;
+const STATUS_CACHE_MS = 60 * 1000;
+
 /** 写入行情快照（upsert，按 code 覆盖）。返回写入条数。 */
 export async function saveQuoteSnapshot(quotes: IndexQuote[]): Promise<number> {
   if (quotes.length === 0) return 0;
@@ -51,6 +55,7 @@ export async function saveQuoteSnapshot(quotes: IndexQuote[]): Promise<number> {
     .from(TABLE)
     .upsert(quotes.map((q) => toRow(q, syncedAt)), { onConflict: 'code' });
   if (error) throw new Error(`写入行情快照失败：${error.message}`);
+  lastCollectedCache = { value: syncedAt, at: Date.now() };
   return quotes.length;
 }
 
@@ -67,5 +72,25 @@ export async function loadQuoteSnapshot(): Promise<IndexQuote[]> {
     return ((data ?? []) as SnapshotRow[]).map(fromRow);
   } catch {
     return [];
+  }
+}
+
+/** 读取最近一次行情采集时间，供前端状态框显示倒计时 */
+export async function getLastQuoteCollectedAt(): Promise<string | null> {
+  if (lastCollectedCache && Date.now() - lastCollectedCache.at < STATUS_CACHE_MS) {
+    return lastCollectedCache.value;
+  }
+  try {
+    const { data, error } = await getSupabase()
+      .from(TABLE)
+      .select('synced_at')
+      .order('synced_at', { ascending: false })
+      .limit(1);
+    const value = error || !data?.length ? null : (data[0] as { synced_at: string }).synced_at ?? null;
+    lastCollectedCache = { value, at: Date.now() };
+    return value;
+  } catch {
+    lastCollectedCache = { value: null, at: Date.now() };
+    return null;
   }
 }

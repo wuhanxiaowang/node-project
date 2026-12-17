@@ -39,3 +39,29 @@ alter table public.quote_snapshot enable row level security;
 
 -- 验证：应返回空表结构，无报错
 select code, name, price, change_percent, synced_at from public.quote_snapshot limit 1;
+
+-- ============================================
+-- ETF 历史份额一次性查询函数（RPC）
+-- 背景：PostgREST 单次响应最多 1000 行，3195 条历史需要分页；
+--      这个函数在数据库内部完成查询，一次 HTTP 请求即可返回全部数据。
+-- 注意：不写 SECURITY DEFINER，沿用调用者权限；服务端 Secret key 可正常读取。
+-- ============================================
+create or replace function public.get_etf_share_history(since_date text)
+returns table (
+  code       text,
+  name       text,
+  category   text,
+  share      double precision,
+  trade_date text
+)
+language sql
+stable
+as $$
+  select code, name, category, share, trade_date
+  from public.etf_share
+  where trade_date >= since_date
+  order by trade_date, code;
+$$;
+
+-- 验证：应返回记录，无报错
+select * from public.get_etf_share_history('2024-09-24') limit 5;

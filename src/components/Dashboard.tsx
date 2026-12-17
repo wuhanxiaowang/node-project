@@ -6,7 +6,7 @@ import type { IndexQuote } from '@/lib/indices';
 import type { GoldQuote } from '@/lib/gold';
 import type { NewsItem } from '@/lib/news/types';
 import { formatNewsTime } from '@/lib/news/format';
-import { QuoteCollector } from '@/components/QuoteCollector';
+import { QuoteStatus } from '@/components/QuoteStatus';
 
 interface DashboardData {
   indices: IndexQuote[];
@@ -16,7 +16,7 @@ interface DashboardData {
   refreshedAt: number;
 }
 
-const REFRESH_MS = 30 * 1000;
+const REFRESH_MS = 60 * 1000;
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
 /** 行情时间距当前超过阈值即视为延迟；now=0 表示未挂载，不做判断（避免 hydration 不一致） */
@@ -105,12 +105,13 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
 
   useEffect(() => {
     setNow(Date.now());
-    const clock = window.setInterval(() => setNow(Date.now()), 1000);
+    // now 只用于判断行情是否延迟（阈值 5 分钟），30 秒检查一次足够
+    const clock = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(clock);
   }, []);
 
   // 读库函数：只从 /api/quotes 取展示数据，不触发任何第三方请求。
-  // 由 QuoteCollector 采集完成后回调，引用必须稳定，否则采集框的 effect 会反复重建。
+  // 采集由服务端定时器完成，前端只按固定周期读取最新快照。
   const readFromStore = useCallback(async () => {
     try {
       const response = await fetch('/api/quotes', { cache: 'no-store' });
@@ -124,9 +125,14 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
         news: next.news.length > 0 ? next.news : current.news,
       }));
     } catch {
-      // 读库失败时保留现有数据，下次采集后继续尝试
+      // 读库失败时保留现有数据，下一周期继续尝试
     }
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void readFromStore(), REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [readFromStore]);
 
   const { gold, news } = data;
   // 只在首页展示标记为 showOnHome 的标的，其余（如个股）只在大金融页面出现
@@ -137,7 +143,7 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
       <section className="dashboard-section" aria-labelledby="indices-heading">
         <div className="dashboard-heading">
           <h1 id="indices-heading">市场概览</h1>
-          <QuoteCollector intervalMs={REFRESH_MS} onCollected={readFromStore} label="行情采集" />
+          <QuoteStatus intervalMs={REFRESH_MS} label="行情采集" />
         </div>
 
         {indices.length === 0 ? (

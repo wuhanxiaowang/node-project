@@ -277,6 +277,31 @@ alter table public.etf_share enable row level security;
 
 `primary key (code, trade_date)` 保证同一天同一只 ETF 只有一条记录，重复采集会覆盖（upsert）。
 
+#### 建议同时创建 RPC 查询函数（一次请求取完整历史）
+
+Supabase 的 REST 接口单次最多返回 1000 行，而完整历史已超过 3000 行。为了把首次加载从多次分页查询降到 **一次请求**，在同一个 SQL Editor 继续执行：
+
+```sql
+create or replace function public.get_etf_share_history(since_date text)
+returns table (
+  code       text,
+  name       text,
+  category   text,
+  share      double precision,
+  trade_date text
+)
+language sql
+stable
+as $$
+  select code, name, category, share, trade_date
+  from public.etf_share
+  where trade_date >= since_date
+  order by trade_date, code;
+$$;
+```
+
+> 这个脚本也已包含在 `supabase-setup.sql` 末尾。函数不写 `SECURITY DEFINER`，沿用调用者权限；服务端 Secret key 可正常读取。函数不存在时代码会自动回退到分页查询，页面不会报错。
+
 #### 第二步：拿到两个凭证
 
 **项目地址**：打开项目 → 点 **Connect** 按钮 → 弹窗里显示 `https://xxxx.supabase.co`，复制。
@@ -333,10 +358,12 @@ GET http://127.0.0.1:<主机端口>/api/etf-share/collect
 curl -s "http://127.0.0.1:3001/api/etf-share/collect"
 ```
 
-**宝塔/裸服务器 cron**：
+**宝塔/裸服务器 cron（可选，作为进程定时器的外部兜底）**：
 ```
-0 16 * * 1-5 curl -s "http://127.0.0.1:3001/api/etf-share/collect" >> /var/log/etf-collect.log 2>&1
+5 16 * * 1-5 curl -s "http://127.0.0.1:3001/api/etf-share/collect" >> /var/log/etf-collect.log 2>&1
 ```
+
+当前版本已由 Next.js 进程内定时器在**每天北京时间 16:05**自动采集 ETF 份额，正常情况下无需再配 cron。
 
 **本地开发**可直接跑脚本（需先配 `.env.local`，脚本会读环境变量）：
 
@@ -363,16 +390,21 @@ node --env-file=.env.local scripts/backfill-etf-share.mjs 90
 
 ### 行情采集与展示解耦
 
-首页/大金融的 10 个行情标的（指数、ETF、个股）已改为**采集与展示分离**：
+首页/大金融的 10 个行情标的（指数、ETF、个股）已改为**服务端定时采集 + 前端只读展示**：
 
-- **采集**：页面右上角的倒计时框每 30 秒调 `GET /api/quotes/collect`，拉东方财富并 upsert 写入 `quote_snapshot` 表（每标的一行，覆盖更新）
-- **展示**：`GET /api/quotes` 只从 `quote_snapshot` 表读取，**不再请求第三方**。前端采集成功后回调重读该接口刷新显示
+- **采集**：Next.js 服务启动时由 `src/instrumentation.ts` 注册定时器，每 60 秒拉东方财富并 upsert 写入 `quote_snapshot` 表；每天北京时间 16:05 自动采集 ETF 份额。前端不再触发采集。
+- **展示**：`GET /api/quotes` 只从 `quote_snapshot` 表读取，**不再请求第三方**。前端每 60 秒重读该接口刷新显示。
+- **状态**：`GET /api/quotes/status` 返回最近一次采集时间；页面右上角只显示倒计时和采集状态。
 
-好处：东财偶发故障或限流时，页面仍显示库里最后一次成功的数据；多个用户/实例不再各自放大第三方请求。
+好处：东财偶发故障或限流时，页面仍显示库里最后一次成功的数据；无论打开多少页面、多少用户访问，都只有服务端一个采集源，不会放大第三方请求。
 
-`quote_snapshot` 表已在 `supabase-setup.sql` 中定义（需先在 SQL Editor 执行建表）。东财拉取失败时采集接口返回 `{"ok":false}`，前端倒计时框显示「采集失败」，但展示数据保持上一次成功的值。
+`quote_snapshot` 表已在 `supabase-setup.sql` 中定义（需先在 SQL Editor 执行建表）。东财拉取失败时服务端日志输出 `[scheduler] 行情采集 失败`，但页面保持上一次成功的数据。
 
-> 采集周期 30 秒（可在 `src/components/Dashboard.tsx` 与 `FinanceBoard.tsx` 的 `REFRESH_MS` 调整）。东财数据本身在交易时段（北京 8:00-15:00）缓存 10 秒、其余时间缓存 1 小时；30 秒周期下每次采集都能拿到新数据，停盘时则读缓存、不打第三方。
+> 采集周期 60 秒（可在 `src/lib/scheduler/index.ts` 的 `QUOTE_INTERVAL_MS` 调整）。前端展示轮询周期在 `Dashboard.tsx` / `FinanceBoard.tsx` 的 `REFRESH_MS` 同步调整。ETF 每日采集时间在同一文件的 `ETF_COLLECT_HOUR` / `ETF_COLLECT_MINUTE` 调整，按北京时间计算。
+> 手动补采仍可访问 `GET /api/quotes/collect` 和 `GET /api/etf-share/collect`。
+> 如果以后部署多个服务实例，需要把定时器换成外部 cron 或独立 Worker，并加数据库锁避免重复采集。
+
+菜单「定时任务」对应页面 `/tasks`，数据来自 `GET /api/scheduler/status`，展示每个任务的执行周期、下一次执行时间、最近成功/失败、累计成功/失败次数和最近错误。该状态保存在服务进程内存中，重启服务后计数清零，但数据库数据不会丢失。
 
 ---
 

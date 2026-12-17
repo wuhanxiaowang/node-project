@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { IndexQuote } from '@/lib/indices';
-import { QuoteCollector } from '@/components/QuoteCollector';
+import { QuoteStatus } from '@/components/QuoteStatus';
 
 interface FinanceData {
   indices: IndexQuote[];
@@ -10,7 +10,7 @@ interface FinanceData {
   refreshedAt: number;
 }
 
-const REFRESH_MS = 30 * 1000;
+const REFRESH_MS = 60 * 1000;
 const MAX_BAR_PERCENT = 5;
 const STALE_THRESHOLD_MS = 5 * 60 * 1000;
 
@@ -102,11 +102,12 @@ export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
 
   useEffect(() => {
     setNow(Date.now());
-    const clock = window.setInterval(() => setNow(Date.now()), 1000);
+    // now 只用于判断行情是否延迟（阈值 5 分钟），30 秒检查一次足够
+    const clock = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(clock);
   }, []);
 
-  // 读库函数：只从 /api/quotes 取展示数据，由采集框回调触发
+  // 读库函数：只从 /api/quotes 取展示数据，采集由服务端定时器完成
   const readFromStore = useCallback(async () => {
     try {
       const response = await fetch('/api/quotes', { cache: 'no-store' });
@@ -118,9 +119,14 @@ export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
         indices: payload.indices.length > 0 ? payload.indices : current.indices,
       }));
     } catch {
-      // 读库失败时保留现有数据，下次采集后继续尝试
+      // 读库失败时保留现有数据，下一周期继续尝试
     }
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => void readFromStore(), REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [readFromStore]);
 
   // 大金融只展示个股：secid 沪市 1.6 / 深市 0.000、0.002、0.300、0.301
   const stocks = data.indices.filter((quote) => {
@@ -144,7 +150,7 @@ export function FinanceBoard({ initialData }: { initialData: FinanceData }) {
           <h1 className="fin-title">大金融</h1>
           <p className="fin-subtitle">沪深个股实时行情，聚焦持仓的价格变化</p>
         </div>
-        <QuoteCollector intervalMs={REFRESH_MS} onCollected={readFromStore} label="行情采集" />
+        <QuoteStatus intervalMs={REFRESH_MS} label="行情采集" />
       </div>
 
       <div className="fin-summary">

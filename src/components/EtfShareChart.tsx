@@ -12,6 +12,8 @@ interface HistoryData {
 const COLORS = ['#dc2626', '#b45309', '#d97706', '#16a34a', '#0891b2', '#7c3aed', '#db2777', '#ca8a04', '#4f46e5'];
 /** 覆盖 2024-09-24 至今的历史份额 */
 const HISTORY_DAYS = 1000;
+/** 折线绘制时最多取 240 个点：鼠标悬停仍读取完整序列，不影响数值精度 */
+const MAX_PLOT_POINTS = 240;
 
 /** 图表画布尺寸（viewBox 坐标系，实际显示由 CSS 拉伸） */
 const W = 920;
@@ -30,8 +32,11 @@ function niceStep(raw: number): number {
   return nice * pow;
 }
 
-export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
-  const [data, setData] = useState<HistoryData>(initialData);
+const EMPTY_DATA: HistoryData = { dates: [], series: [] };
+
+export function EtfShareChart() {
+  const [data, setData] = useState<HistoryData>(EMPTY_DATA);
+  const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
   const [collecting, setCollecting] = useState(false);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -39,10 +44,20 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
   const svgRef = useRef<SVGSVGElement>(null);
 
   useEffect(() => {
+    let active = true;
     fetch(`/api/etf-share/history?days=${HISTORY_DAYS}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((next) => next && setData(next))
-      .catch(() => {});
+      .then((r) => (r.ok ? (r.json() as Promise<HistoryData>) : null))
+      .then((next) => {
+        if (!active) return;
+        if (next) setData(next);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const collect = async () => {
@@ -164,12 +179,12 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
         <span className="fin-summary-divider" aria-hidden="true" />
         <span>跟踪 <strong>{data.series.length}</strong> 只 ETF</span>
         <span className="fin-summary-divider" aria-hidden="true" />
-        <span>{dates[0]} 至 {dates[dates.length - 1]}</span>
+        <span>{dates.length > 0 ? `${dates[0]} 至 ${dates[dates.length - 1]}` : '暂无历史数据'}</span>
       </div>
 
       {data.dates.length === 0 ? (
         <div className="empty-state">
-          暂无历史数据。点击「立即采集」开始记录，或通过定时任务每日自动采集。
+          {loading ? '正在加载历史份额…' : '暂无历史数据。点击「立即采集」开始记录，或通过定时任务每日自动采集。'}
         </div>
       ) : (
         <>
@@ -216,20 +231,10 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
               <line x1={PAD.left} x2={PAD.left} y1={PAD.top} y2={PAD.top + PLOT_H} className="chart-axis" />
               <line x1={PAD.left} x2={W - PAD.right} y1={PAD.top + PLOT_H} y2={PAD.top + PLOT_H} className="chart-axis" />
 
-              {/* 每个 ETF 一条折线，null 值处断开 */}
+              {/* 每个 ETF 一条折线，null 值处断开；绘制时抽稀，悬停仍用完整数据 */}
               {visible.map((s) => {
                 const color = colorOf.get(s.code) ?? '#92400e';
-                const segments: { x: number; y: number }[][] = [];
-                let current: { x: number; y: number }[] = [];
-                s.data.forEach((v, i) => {
-                  if (v == null) {
-                    if (current.length) segments.push(current);
-                    current = [];
-                  } else {
-                    current.push({ x: xFor(i), y: yFor(v) });
-                  }
-                });
-                if (current.length) segments.push(current);
+                const segments = sampledSegments(s.data, xFor, yFor, MAX_PLOT_POINTS);
 
                 return (
                   <g key={s.code}>
@@ -245,9 +250,19 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
                         vectorEffect="non-scaling-stroke"
                       />
                     ))}
-                    {segPoints(s.data, xFor, yFor).map((p, pi) => (
-                      <circle key={pi} cx={p.x} cy={p.y} r="2.6" fill={color} vectorEffect="non-scaling-stroke" />
-                    ))}
+                    {/* 单点线段（例如深市 ETF 只有当天数据）需要单独画出来 */}
+                    {segments.map((seg, si) =>
+                      seg.length === 1 ? (
+                        <circle
+                          key={`point-${si}`}
+                          cx={seg[0].x}
+                          cy={seg[0].y}
+                          r="3"
+                          fill={color}
+                          vectorEffect="non-scaling-stroke"
+                        />
+                      ) : null,
+                    )}
                   </g>
                 );
               })}
@@ -339,13 +354,42 @@ export function EtfShareChart({ initialData }: { initialData: HistoryData }) {
   );
 }
 
-/** 把数据列转成可绘制的点（跳过 null） */
-function segPoints(
+/**
+ * 按原始索引抽稀折线，减少 SVG 节点数量。
+ * 深市 ETF 只有最后一天有值，null 会正确断开线段，不会被误连成一条直线。
+ */
+function sampledSegments(
   data: (number | null)[],
   xFor: (i: number) => number,
   yFor: (v: number) => number,
-): { x: number; y: number }[] {
-  return data
-    .map((v, i) => (v == null ? null : { x: xFor(i), y: yFor(v) }))
-    .filter((p): p is { x: number; y: number } => p != null);
+  maxPoints: number,
+): { x: number; y: number }[][] {
+  const n = data.length;
+  if (n === 0) return [];
+  const step = Math.max(1, Math.ceil(n / maxPoints));
+  const segments: { x: number; y: number }[][] = [];
+  let current: { x: number; y: number }[] = [];
+
+  for (let i = 0; i < n; i += step) {
+    const value = data[i];
+    if (value == null) {
+      if (current.length) segments.push(current);
+      current = [];
+    } else {
+      current.push({ x: xFor(i), y: yFor(value) });
+    }
+  }
+
+  // 最后一天必须保留，保证最新份额不会因抽稀被丢掉
+  if ((n - 1) % step !== 0) {
+    const last = data[n - 1];
+    if (last == null) {
+      if (current.length) segments.push(current);
+      current = [];
+    } else {
+      current.push({ x: xFor(n - 1), y: yFor(last) });
+    }
+  }
+  if (current.length) segments.push(current);
+  return segments;
 }

@@ -91,30 +91,83 @@ export async function collectEtfShares(): Promise<{
   return { count: records.length, tradeDate: records[0].tradeDate, records };
 }
 
-/** 读取历史份额，按日期升序（异步，走 Supabase） */
-export async function getEtfShareHistory(days = 365): Promise<{
+export interface EtfShareHistory {
   dates: string[];
   series: { code: string; name: string; category: string; data: (number | null)[] }[];
   /** 未配置凭证或查询失败时的提示，正常为空字符串 */
   error?: string;
-}> {
+}
+
+/** 份额每天只采集一次，8 小时内重复访问直接复用结果；手动采集会主动清缓存 */
+const HISTORY_CACHE_MS = 8 * 60 * 60 * 1000;
+const historyCache = new Map<number, { value: EtfShareHistory; expiresAt: number }>();
+const historyInflight = new Map<number, Promise<EtfShareHistory>>();
+
+/** 采集成功后调用，让下一次读取立即拿到最新份额 */
+export function invalidateEtfShareHistoryCache() {
+  historyCache.clear();
+}
+
+/** 读取历史份额，按日期升序（异步，走 Supabase） */
+export async function getEtfShareHistory(days = 365): Promise<EtfShareHistory> {
+  const cached = historyCache.get(days);
+  if (cached && cached.expiresAt > Date.now()) return cached.value;
+
+  const inflight = historyInflight.get(days);
+  if (inflight) return inflight;
+
+  const task = loadEtfShareHistory(days);
+  historyInflight.set(days, task);
+  try {
+    const value = await task;
+    if (!value.error) {
+      historyCache.set(days, { value, expiresAt: Date.now() + HISTORY_CACHE_MS });
+    }
+    return value;
+  } finally {
+    historyInflight.delete(days);
+  }
+}
+
+async function loadEtfShareHistory(days: number): Promise<EtfShareHistory> {
   type Row = { code: string; name: string; category: string; share: number; trade_date: string };
   const rows: Row[] = [];
   try {
     const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-    // Supabase PostgREST 单次最多返回 1000 条，完整两年数据需要分页读取
-    const pageSize = 1000;
-    for (let offset = 0; ; offset += pageSize) {
-      const result = await getSupabase()
+    const supabase = getSupabase();
+
+    // 优先走 Supabase RPC：数据库内部一条 SQL 查完，一次 HTTP 响应返回全部数据。
+    // 如果还没有在 SQL Editor 创建这个函数，自动回退到下面的分页方式，页面不会报错。
+    const rpc = await supabase.rpc('get_etf_share_history', { since_date: since });
+    if (!rpc.error && Array.isArray(rpc.data)) {
+      rows.push(...(rpc.data as Row[]));
+    } else {
+      // Supabase PostgREST 单次最多返回 1000 条。
+      // 先取总数，再并行拉取各页，避免 4 页串行等待拖慢页面。
+      const pageSize = 1000;
+      const countResult = await supabase
         .from(TABLE)
-        .select('code,name,category,share,trade_date')
-        .gte('trade_date', since)
-        .order('trade_date', { ascending: true })
-        .range(offset, offset + pageSize - 1);
-      if (result.error) throw new Error(result.error.message);
-      const page = (result.data ?? []) as Row[];
-      rows.push(...page);
-      if (page.length < pageSize) break;
+        .select('*', { count: 'exact', head: true })
+        .gte('trade_date', since);
+      if (countResult.error) throw new Error(countResult.error.message);
+
+      const total = countResult.count ?? 0;
+      const pageCount = Math.ceil(total / pageSize);
+      if (pageCount > 0) {
+        const pages = await Promise.all(
+          Array.from({ length: pageCount }, (_, page) =>
+            supabase
+              .from(TABLE)
+              .select('code,name,category,share,trade_date')
+              .gte('trade_date', since)
+              .order('trade_date', { ascending: true })
+              .range(page * pageSize, (page + 1) * pageSize - 1)),
+        );
+        for (const result of pages) {
+          if (result.error) throw new Error(result.error.message);
+          rows.push(...((result.data ?? []) as Row[]));
+        }
+      }
     }
   } catch (err) {
     // 优雅降级：未配置 Supabase 时页面仍可打开，只是显示空状态

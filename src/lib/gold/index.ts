@@ -39,7 +39,7 @@ export async function getGoldPrice(): Promise<GoldQuote | null> {
         Referer: 'https://jdjygold.com/',
         Origin: 'https://jdjygold.com',
       },
-      // 不缓存：每次请求都实时查询京东，前端 30 秒轮询一次即为 30 秒刷新
+      // 不缓存：每次请求都实时查询京东，前端 60 秒轮询一次即为 60 秒刷新
       cache: 'no-store',
       signal: AbortSignal.timeout(10000),
     });

@@ -5,16 +5,21 @@ import path from 'node:path';
  * 沪深300 指数历史日线（收盘价）：本地快照优先 + 失败回退。
  * API 路由与服务启动预热共用本模块，避免两套逻辑分叉。
  *
- * - 快照新鲜（6 小时内）：直接返回，不打东财，规避限流
+ * 数据源：新浪财经 sh000300 日K线（东财 push2his 在部分网络环境不可达）。
+ *
+ * - 快照新鲜（6 小时内）：直接返回，不打上游，规避限流
  * - 快照过期：拉新成功则覆盖，失败则回退旧快照（历史仍可见）
  * - 无快照且失败：返回空序列，前端自动隐藏指数线
  */
 
-interface KlinePayload {
-  data?: {
-    name?: string;
-    klines?: string[];
-  } | null;
+/** 新浪日K线返回项 */
+interface SinaKline {
+  day: string;
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+  volume: string;
 }
 
 export interface IndexHistory {
@@ -39,22 +44,26 @@ interface Snapshot extends IndexHistory {
 const SNAPSHOT_FILE = path.join(process.cwd(), 'data', 'index-history.json');
 const FRESH_MS = 6 * 60 * 60 * 1000;
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
-const BEG = '20200101';
+/** 拉取足够多的日K，再按 BEG 过滤，确保覆盖 2020 至今 */
+const DATALEN = 4000;
+const BEG = '2020-01-01';
 
 /** 并发请求合并：同一时刻只拉一次上游 */
 let inflight: Promise<IndexHistory> | null = null;
 
+/**
+ * 新浪财经日K线接口（沪深300：sh000300）。
+ * 东财 push2his 域名在部分网络环境（尤其境外/受限出口）不可达，
+ * 新浪接口实测可稳定返回 2020 至今的完整日线，改为主数据源。
+ */
 function buildUpstreamUrl(): string {
   const params = new URLSearchParams({
-    secid: '1.000300',
-    fields1: 'f1,f2,f3,f4,f5,f6',
-    fields2: 'f51,f52,f53,f54,f55,f56,f57,f58',
-    klt: '101',
-    fqt: '1',
-    beg: BEG,
-    end: '20500101',
+    symbol: 'sh000300',
+    scale: '240',
+    ma: 'no',
+    datalen: String(DATALEN),
   });
-  return `https://push2his.eastmoney.com/api/qt/stock/kline/get?${params.toString()}`;
+  return `https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?${params.toString()}`;
 }
 
 const UA_POOL = [
@@ -62,14 +71,14 @@ const UA_POOL = [
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15',
 ];
 
-async function fetchKlines(): Promise<string[]> {
+async function fetchKlines(): Promise<SinaKline[]> {
   let lastErr = '上游未返回K线数据';
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetch(buildUpstreamUrl(), {
         headers: {
           'User-Agent': UA_POOL[attempt % UA_POOL.length],
-          Referer: 'https://quote.eastmoney.com/',
+          Referer: 'https://finance.sina.com.cn/',
           Accept: 'application/json, text/plain, */*',
         },
         signal: AbortSignal.timeout(10000),
@@ -80,9 +89,8 @@ async function fetchKlines(): Promise<string[]> {
       } else {
         const text = await response.text();
         if (text.trim()) {
-          const json = JSON.parse(text) as KlinePayload;
-          const klines = json.data?.klines;
-          if (Array.isArray(klines) && klines.length > 0) return klines;
+          const json = JSON.parse(text) as SinaKline[];
+          if (Array.isArray(json) && json.length > 0) return json;
           lastErr = '上游未返回K线数据';
         }
       }
@@ -94,13 +102,14 @@ async function fetchKlines(): Promise<string[]> {
   throw new Error(lastErr);
 }
 
-function parseKlines(klines: string[]): { dates: string[]; close: number[] } {
+function parseKlines(klines: SinaKline[]): { dates: string[]; close: number[] } {
   const dates: string[] = [];
   const close: number[] = [];
-  for (const line of klines) {
-    const [date, , closeRaw] = line.split(',');
-    const price = Number(closeRaw);
-    if (!date || !Number.isFinite(price)) continue;
+  for (const item of klines) {
+    const date = item.day;
+    const price = Number(item.close);
+    // 按 BEG 截断，避免返回过多历史（新浪默认从 2010 年起）
+    if (!date || date < BEG || !Number.isFinite(price)) continue;
     dates.push(date);
     close.push(price);
   }

@@ -1,10 +1,9 @@
 import { getSupabase } from '@/lib/supabase';
 
-/** 采集的宽基 ETF（含创业板），secid 前缀 1=上交所 0=深交所 */
+/** 当前追踪的 8 只宽基 ETF：6 只沪市 + 2 只创业板，均可回补历史份额 */
 export const ETF_CONFIG = [
   { secid: '1.510300', code: '510300', name: '沪深300ETF华泰柏瑞', category: '沪深300' },
   { secid: '1.510310', code: '510310', name: '沪深300ETF易方达', category: '沪深300' },
-  { secid: '0.159919', code: '159919', name: '沪深300ETF嘉实', category: '沪深300' },
   { secid: '1.510050', code: '510050', name: '上证50ETF华夏', category: '上证50' },
   { secid: '1.510500', code: '510500', name: '中证500ETF南方', category: '中证500' },
   { secid: '1.512100', code: '512100', name: '中证1000ETF南方', category: '中证1000' },
@@ -161,6 +160,7 @@ async function loadEtfShareHistory(days: number): Promise<EtfShareHistory> {
               .select('code,name,category,share,trade_date')
               .gte('trade_date', since)
               .order('trade_date', { ascending: true })
+              .order('code', { ascending: true })
               .range(page * pageSize, (page + 1) * pageSize - 1)),
         );
         for (const result of pages) {

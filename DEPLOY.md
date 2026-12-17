@@ -251,7 +251,7 @@ docker run -d --name node-project -p 3000:3000 \
 
 ### ETF 份额追踪（Supabase 数据库）
 
-`/etf-share` 页面追踪 9 只核心宽基/创业板 ETF 的每日份额，数据存在 **Supabase（免费 PostgreSQL 云库）**。数据存在云端，不再有本地 `.db` 文件——重新构建、换服务器、容器重建都不会丢失历史。
+`/etf-share` 页面追踪 8 只核心宽基 ETF（6 只沪市 + 2 只创业板）的每日份额，数据存在 **Supabase（免费 PostgreSQL 云库）**。数据存在云端，不再有本地 `.db` 文件——重新构建、换服务器、容器重建都不会丢失历史。
 
 #### 第一步：创建 Supabase 项目并建表
 
@@ -340,7 +340,7 @@ SUPABASE_SECRET_KEY=sb_secret_xxxxxxxx
 
 - **线上 1Panel**：运行环境 → 环境变量，添加同名两项。若用 Docker/systemd，同样通过环境变量注入。
 
-配好后重启服务，访问 `/etf-share`，点「立即采集」应返回 `采集成功：9 只 ETF`。
+配好后重启服务，访问 `/etf-share`，点「立即采集」应返回 `采集成功：8 只 ETF`。
 
 #### 定时任务
 
@@ -371,17 +371,25 @@ curl -s "http://127.0.0.1:3001/api/etf-share/collect"
 npm run etf:collect
 ```
 
-#### 回补沪市历史份额
+#### 回补历史份额
 
-沪市 ETF（51/58 开头）可通过上交所官方接口 `query.sse.com.cn` 按任意历史交易日查询份额，能一次性回补过去几个月的曲线。**深市 ETF（159 开头）深交所只有当日快照，无法回补历史，只能从首次采集日起逐日累积。**
-
-本地执行回补脚本（参数为回补天数，需配 `.env.local`）：
+**沪市 ETF（51/58 开头）**：可通过上交所官方接口 `query.sse.com.cn` 按任意历史交易日查询份额，脚本默认 3 并发回补：
 
 ```bash
-node --env-file=.env.local scripts/backfill-etf-share.mjs 90
+node --env-file=.env.local scripts/backfill-etf-share.mjs 2542
 ```
 
-回补会按 `(code, trade_date)` upsert，与每日采集的数据自动去重覆盖，可安全重复执行。脚本会跳过周末、节假日和当日未发布数据的日期。
+`2542` 约对应 2020-01-01 至今；只补近 3 个月传 `90` 即可。
+
+**深市 ETF（159 开头）**：深交所没有按单日查询的接口，但可以用官方「基金规模」日频 xlsx 导出按日期区间回补。窗口过大时导出可能漏日期，因此脚本按 60 天分段拉取：
+
+```bash
+node --env-file=.env.local scripts/backfill-etf-share-szse.mjs 2020-01-01 2026-12-17
+```
+
+当前深市只回补 `159915`、`159977` 两只创业板 ETF；`159919` 未纳入追踪。导出文件的「基金规模(份)」单位是份，脚本会除以 `1e8` 转成亿份后入库。
+
+回补会按 `(code, trade_date)` upsert，与每日采集的数据自动去重覆盖，可安全重复执行。深市 T 日数据以 T+1 早间版本为准，重复回补可修正当日初始值。
 
 注意：
 1. 首次部署后先手动访问一次 `/api/etf-share/collect`，确认返回 `{"ok":true,"count":9}` 再配定时任务
@@ -404,7 +412,7 @@ node --env-file=.env.local scripts/backfill-etf-share.mjs 90
 > 手动补采仍可访问 `GET /api/quotes/collect` 和 `GET /api/etf-share/collect`。
 > 如果以后部署多个服务实例，需要把定时器换成外部 cron 或独立 Worker，并加数据库锁避免重复采集。
 
-菜单「定时任务」对应页面 `/tasks`，数据来自 `GET /api/scheduler/status`，展示每个任务的执行周期、下一次执行时间、最近成功/失败、累计成功/失败次数和最近错误。该状态保存在服务进程内存中，重启服务后计数清零，但数据库数据不会丢失。
+菜单「定时任务」对应页面 `/tasks`，数据来自 `GET /api/scheduler/status`，简洁展示每个任务的执行周期和最近一次采集是否成功。该状态保存在服务进程内存中，重启服务后状态会重置，但数据库数据不会丢失。
 
 ---
 

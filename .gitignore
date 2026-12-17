@@ -35,6 +35,8 @@ yarn-error.log*
 /data/*.db
 /data/*.db-shm
 /data/*.db-wal
+/data/index-history.json
+/data/index-history.json.*.tmp
 
 # generated analysis reports
 *-analysis-*.html

@@ -10,13 +10,16 @@
     "start:standalone": "node .next/standalone/server.js",
     "deploy:standalone": "npm install && npm run build:standalone && npm run start:standalone",
     "etf:collect": "node scripts/collect-etf-share.mjs",
+    "etf:backfill:sse": "node scripts/backfill-etf-share.mjs 801",
+    "etf:backfill:szse": "node scripts/backfill-etf-share-szse.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
     "next": "16.4.6",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

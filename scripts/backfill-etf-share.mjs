@@ -2,13 +2,15 @@
  * 回补沪市 ETF 历史份额（从上交所官方接口）
  *
  * 背景：
- * - 上交所 query.sse.com.cn 可按任意历史交易日查询 ETF 份额，能回补历史
- * - 深交所只有当日快照，159 开头的 ETF 无法回补，只能每日采集累积
+ * - 上交所 query.sse.com.cn 可按任意历史交易日查询 ETF 份额
+ * - 深市 ETF 历史回补见 scripts/backfill-etf-share-szse.mjs
  *
  * 用法：
  *   node --env-file=.env.local scripts/backfill-etf-share.mjs [天数]
  * 例：回补近 3 个月（约 90 个自然日）
  *   node --env-file=.env.local scripts/backfill-etf-share.mjs 90
+ * 例：从 2020-01-01 至今（约 2542 个自然日）
+ *   node --env-file=.env.local scripts/backfill-etf-share.mjs 2542
  */
 import { createClient } from '@supabase/supabase-js';
 
@@ -28,6 +30,10 @@ const SSE_ETFS = [
   { code: '588000', name: '科创50ETF华夏', category: '科创50' },
 ];
 const CODE_SET = new Set(SSE_ETFS.map((e) => e.code));
+
+/** 并发度与请求间隔：3 并发 + 250ms 间隔，避免长周期回补耗时过久或触发限流 */
+const CONCURRENCY = 3;
+const REQUEST_DELAY_MS = 250;
 
 const url = process.env.SUPABASE_URL;
 const key = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -101,15 +107,17 @@ async function fetchSseSharesWithRetry(date) {
 }
 
 const dates = recentDates(DAYS);
-console.log(`准备回补 ${dates.length} 个交易日（近 ${DAYS} 天），沪市 ${SSE_ETFS.length} 只 ETF`);
+console.log(
+  `准备回补 ${dates.length} 个交易日（近 ${DAYS} 天），沪市 ${SSE_ETFS.length} 只 ETF，并发 ${CONCURRENCY}`,
+);
 
 let totalRecords = 0;
 let successDays = 0;
-let batch = [];
+let completed = 0;
+let nextIndex = 0;
 const failedDates = [];
 
-/** 批量 upsert 并清空缓冲区 */
-async function flush() {
+async function flushBatch(batch) {
   if (batch.length === 0) return;
   const { error } = await supabase.from('etf_share').upsert(batch, { onConflict: 'code,trade_date' });
   if (error) {
@@ -117,49 +125,54 @@ async function flush() {
     process.exit(1);
   }
   totalRecords += batch.length;
-  batch = [];
+  batch.length = 0;
 }
 
-for (let i = 0; i < dates.length; i++) {
-  const date = dates[i];
-  try {
-    const shares = await fetchSseSharesWithRetry(date);
-    if (shares.size === 0) {
-      // 非交易日（节假日）或当日数据尚未发布，跳过
-      continue;
+async function worker() {
+  let batch = [];
+  while (true) {
+    const index = nextIndex++;
+    if (index >= dates.length) break;
+
+    const date = dates[index];
+    try {
+      const shares = await fetchSseSharesWithRetry(date);
+      if (shares.size > 0) {
+        for (const etf of SSE_ETFS) {
+          const share = shares.get(etf.code);
+          if (share == null) continue;
+          batch.push({
+            code: etf.code,
+            name: etf.name,
+            category: etf.category,
+            share,
+            trade_date: date,
+            collected_at: new Date().toISOString(),
+          });
+        }
+        successDays++;
+        if (batch.length >= 20 * SSE_ETFS.length) await flushBatch(batch);
+      }
+    } catch (error) {
+      failedDates.push(date);
+      console.error(`✗ ${date}: ${error.message}（重试 3 次仍失败）`);
     }
-    for (const etf of SSE_ETFS) {
-      const share = shares.get(etf.code);
-      if (share == null) continue;
-      batch.push({
-        code: etf.code,
-        name: etf.name,
-        category: etf.category,
-        share,
-        trade_date: date,
-        collected_at: new Date().toISOString(),
-      });
+
+    completed++;
+    if (completed % 50 === 0 || completed === dates.length) {
+      console.log(`进度 ${completed}/${dates.length}：已记录 ${successDays} 个交易日，最近 ${date}`);
     }
-    successDays++;
-    // 每处理 20 个日期输出一次，避免长周期回补日志爆炸
-    if ((i + 1) % 20 === 0 || i === dates.length - 1) {
-      console.log(`进度 ${i + 1}/${dates.length}：已记录 ${successDays} 个交易日，当前 ${date}`);
-    }
-  } catch (error) {
-    failedDates.push(date);
-    console.error(`✗ ${date}: ${error.message}（重试 3 次仍失败）`);
+    await new Promise((resolve) => setTimeout(resolve, REQUEST_DELAY_MS));
   }
-  // 每 20 天批量 upsert 一次，减少接口调用
-  if (batch.length >= 20 * SSE_ETFS.length) await flush();
-  // 延迟 500ms，降低被上交所限流的概率
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  // 每个 worker 写入自己最后不足一批的数据
+  await flushBatch(batch);
 }
 
-// 兜底：写入最后不足一批的数据
-await flush();
+await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
 
 console.log(`\n完成：${successDays} 个交易日，写入 ${totalRecords} 条记录`);
 if (failedDates.length > 0) {
+  failedDates.sort();
   console.log(`失败日期 ${failedDates.length} 个：${failedDates.join(', ')}`);
 }
 const { count } = await supabase.from('etf_share').select('*', { count: 'exact', head: true });

@@ -70,6 +70,17 @@ interface TaskState {
   running: boolean;
 }
 
+interface SchedulerRuntime {
+  started: boolean;
+  quote: TaskState;
+  etf: TaskState;
+  lastQuoteSuccessAt: number;
+  quotesInFlight: Promise<QuoteCollectResult> | null;
+  etfInFlight: Promise<EtfCollectResult> | null;
+  quoteNextRunAt: number | null;
+  etfNextRunAt: number | null;
+}
+
 function createTaskState(): TaskState {
   return {
     lastSuccessAt: 0,
@@ -84,14 +95,28 @@ function createTaskState(): TaskState {
   };
 }
 
-const quoteState = createTaskState();
-const etfState = createTaskState();
-let lastQuoteSuccessAt = 0;
-let quotesInFlight: Promise<QuoteCollectResult> | null = null;
-let etfInFlight: Promise<EtfCollectResult> | null = null;
-let schedulerStarted = false;
-let quoteNextRunAt: number | null = null;
-let etfNextRunAt: number | null = null;
+/**
+ * Next.js 会把 instrumentation 与 API 路由打包成不同模块实例。
+ * 状态挂到 globalThis，确保定时器写入的状态和状态接口读取的是同一份。
+ */
+const RUNTIME_KEY = '__nodeProjectSchedulerRuntime__';
+
+function getRuntime(): SchedulerRuntime {
+  const scope = globalThis as unknown as Record<string, SchedulerRuntime | undefined>;
+  if (!scope[RUNTIME_KEY]) {
+    scope[RUNTIME_KEY] = {
+      started: false,
+      quote: createTaskState(),
+      etf: createTaskState(),
+      lastQuoteSuccessAt: 0,
+      quotesInFlight: null,
+      etfInFlight: null,
+      quoteNextRunAt: null,
+      etfNextRunAt: null,
+    };
+  }
+  return scope[RUNTIME_KEY]!;
+}
 
 const isoOrNull = (value: number) => (value > 0 ? new Date(value).toISOString() : null);
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -105,25 +130,26 @@ function taskStatus(state: TaskState): TaskRunStatus {
 
 /** 返回所有定时任务的当前状态，供「定时任务」菜单展示 */
 export function getSchedulerStatus(): SchedulerStatus {
+  const runtime = getRuntime();
   return {
     serverNow: Date.now(),
-    schedulerStarted,
+    schedulerStarted: runtime.started,
     tasks: [
       {
         key: 'quotes',
         name: '行情采集',
         target: '东方财富 → quote_snapshot',
         scheduleLabel: `每 ${QUOTE_INTERVAL_MS / 1000} 秒`,
-        status: taskStatus(quoteState),
-        lastSuccessAt: isoOrNull(quoteState.lastSuccessAt),
-        lastFailureAt: isoOrNull(quoteState.lastFailureAt),
-        lastError: quoteState.lastError,
-        successCount: quoteState.successCount,
-        failureCount: quoteState.failureCount,
-        consecutiveFailures: quoteState.consecutiveFailures,
-        lastCount: quoteState.lastCount,
+        status: taskStatus(runtime.quote),
+        lastSuccessAt: isoOrNull(runtime.quote.lastSuccessAt),
+        lastFailureAt: isoOrNull(runtime.quote.lastFailureAt),
+        lastError: runtime.quote.lastError,
+        successCount: runtime.quote.successCount,
+        failureCount: runtime.quote.failureCount,
+        consecutiveFailures: runtime.quote.consecutiveFailures,
+        lastCount: runtime.quote.lastCount,
         lastTradeDate: null,
-        nextRunAt: isoOrNull(quoteNextRunAt ?? 0),
+        nextRunAt: isoOrNull(runtime.quoteNextRunAt ?? 0),
         note: '服务启动时立即执行一次；短时间内的重复请求会复用成功结果，不计入次数',
       },
       {
@@ -131,16 +157,16 @@ export function getSchedulerStatus(): SchedulerStatus {
         name: 'ETF 份额采集',
         target: '东方财富 → etf_share',
         scheduleLabel: `每天北京时间 ${ETF_COLLECT_HOUR}:${String(ETF_COLLECT_MINUTE).padStart(2, '0')}`,
-        status: taskStatus(etfState),
-        lastSuccessAt: isoOrNull(etfState.lastSuccessAt),
-        lastFailureAt: isoOrNull(etfState.lastFailureAt),
-        lastError: etfState.lastError,
-        successCount: etfState.successCount,
-        failureCount: etfState.failureCount,
-        consecutiveFailures: etfState.consecutiveFailures,
-        lastCount: etfState.lastCount,
-        lastTradeDate: etfState.lastTradeDate,
-        nextRunAt: isoOrNull(etfNextRunAt ?? 0),
+        status: taskStatus(runtime.etf),
+        lastSuccessAt: isoOrNull(runtime.etf.lastSuccessAt),
+        lastFailureAt: isoOrNull(runtime.etf.lastFailureAt),
+        lastError: runtime.etf.lastError,
+        successCount: runtime.etf.successCount,
+        failureCount: runtime.etf.failureCount,
+        consecutiveFailures: runtime.etf.consecutiveFailures,
+        lastCount: runtime.etf.lastCount,
+        lastTradeDate: runtime.etf.lastTradeDate,
+        nextRunAt: isoOrNull(runtime.etfNextRunAt ?? 0),
         note: '深市 ETF 历史无法回补，每天采集后会逐步累积曲线',
       },
     ],
@@ -149,65 +175,67 @@ export function getSchedulerStatus(): SchedulerStatus {
 
 /** 采集一次行情并落库；并发请求合并，短时间内成功结果复用 */
 export async function collectQuotesOnce(): Promise<QuoteCollectResult> {
-  if (quotesInFlight) return quotesInFlight;
+  const runtime = getRuntime();
+  if (runtime.quotesInFlight) return runtime.quotesInFlight;
 
   const now = Date.now();
-  if (lastQuoteSuccessAt > 0 && now - lastQuoteSuccessAt < MIN_QUOTE_INTERVAL_MS) {
-    return { ok: true, skipped: true, syncedAt: lastQuoteSuccessAt };
+  if (runtime.lastQuoteSuccessAt > 0 && now - runtime.lastQuoteSuccessAt < MIN_QUOTE_INTERVAL_MS) {
+    return { ok: true, skipped: true, syncedAt: runtime.lastQuoteSuccessAt };
   }
 
-  quotesInFlight = (async () => {
-    quoteState.running = true;
+  runtime.quotesInFlight = (async () => {
+    runtime.quote.running = true;
     try {
       const quotes = await fetchIndicesFromEastMoney();
       if (quotes.length === 0) {
         const error = '未能从东方财富获取到行情数据';
-        quoteState.lastFailureAt = Date.now();
-        quoteState.lastError = error;
-        quoteState.failureCount += 1;
-        quoteState.consecutiveFailures += 1;
+        runtime.quote.lastFailureAt = Date.now();
+        runtime.quote.lastError = error;
+        runtime.quote.failureCount += 1;
+        runtime.quote.consecutiveFailures += 1;
         return { ok: false, error };
       }
 
       const count = await saveQuoteSnapshot(quotes);
-      lastQuoteSuccessAt = Date.now();
-      quoteState.lastSuccessAt = lastQuoteSuccessAt;
-      quoteState.lastError = null;
-      quoteState.successCount += 1;
-      quoteState.consecutiveFailures = 0;
-      quoteState.lastCount = count;
-      return { ok: true, count, syncedAt: lastQuoteSuccessAt };
+      runtime.lastQuoteSuccessAt = Date.now();
+      runtime.quote.lastSuccessAt = runtime.lastQuoteSuccessAt;
+      runtime.quote.lastError = null;
+      runtime.quote.successCount += 1;
+      runtime.quote.consecutiveFailures = 0;
+      runtime.quote.lastCount = count;
+      return { ok: true, count, syncedAt: runtime.lastQuoteSuccessAt };
     } catch (error) {
       const message = errorMessage(error);
-      quoteState.lastFailureAt = Date.now();
-      quoteState.lastError = message;
-      quoteState.failureCount += 1;
-      quoteState.consecutiveFailures += 1;
+      runtime.quote.lastFailureAt = Date.now();
+      runtime.quote.lastError = message;
+      runtime.quote.failureCount += 1;
+      runtime.quote.consecutiveFailures += 1;
       return { ok: false, error: message };
     } finally {
-      quoteState.running = false;
-      quotesInFlight = null;
+      runtime.quote.running = false;
+      runtime.quotesInFlight = null;
     }
   })();
 
-  return quotesInFlight;
+  return runtime.quotesInFlight;
 }
 
 /** 采集一次 ETF 份额并落库，同时清掉历史查询缓存 */
 export async function collectEtfOnce(): Promise<EtfCollectResult> {
-  if (etfInFlight) return etfInFlight;
+  const runtime = getRuntime();
+  if (runtime.etfInFlight) return runtime.etfInFlight;
 
-  etfInFlight = (async () => {
-    etfState.running = true;
+  runtime.etfInFlight = (async () => {
+    runtime.etf.running = true;
     try {
       const result = await collectEtfShares();
       invalidateEtfShareHistoryCache();
-      etfState.lastSuccessAt = Date.now();
-      etfState.lastError = null;
-      etfState.successCount += 1;
-      etfState.consecutiveFailures = 0;
-      etfState.lastCount = result.count;
-      etfState.lastTradeDate = result.tradeDate;
+      runtime.etf.lastSuccessAt = Date.now();
+      runtime.etf.lastError = null;
+      runtime.etf.successCount += 1;
+      runtime.etf.consecutiveFailures = 0;
+      runtime.etf.lastCount = result.count;
+      runtime.etf.lastTradeDate = result.tradeDate;
       return {
         ok: true,
         count: result.count,
@@ -216,18 +244,18 @@ export async function collectEtfOnce(): Promise<EtfCollectResult> {
       };
     } catch (error) {
       const message = errorMessage(error);
-      etfState.lastFailureAt = Date.now();
-      etfState.lastError = message;
-      etfState.failureCount += 1;
-      etfState.consecutiveFailures += 1;
+      runtime.etf.lastFailureAt = Date.now();
+      runtime.etf.lastError = message;
+      runtime.etf.failureCount += 1;
+      runtime.etf.consecutiveFailures += 1;
       return { ok: false, error: message };
     } finally {
-      etfState.running = false;
-      etfInFlight = null;
+      runtime.etf.running = false;
+      runtime.etfInFlight = null;
     }
   })();
 
-  return etfInFlight;
+  return runtime.etfInFlight;
 }
 
 /** 计算下一个北京时间 HH:MM 对应的 UTC 时间戳（中国无夏令时，固定 UTC+8） */
@@ -242,14 +270,11 @@ function nextShanghaiDailyTimestamp(hour: number, minute: number, now = Date.now
   return Date.UTC(year, month, day + 1, hour - 8, minute, 0);
 }
 
-const SCHEDULER_STARTED = '__nodeProjectSchedulerStarted__';
-
 /** 由 instrumentation.ts 在服务启动时调用；全局标记避免开发模式重复注册 */
 export function startScheduler() {
-  const scope = globalThis as typeof globalThis & Record<string, unknown>;
-  if (scope[SCHEDULER_STARTED]) return;
-  scope[SCHEDULER_STARTED] = true;
-  schedulerStarted = true;
+  const runtime = getRuntime();
+  if (runtime.started) return;
+  runtime.started = true;
 
   console.log(
     `[scheduler] 已启动：行情每 ${QUOTE_INTERVAL_MS / 1000} 秒采集一次，ETF 份额每天北京时间 ${ETF_COLLECT_HOUR}:${String(ETF_COLLECT_MINUTE).padStart(2, '0')} 采集一次`,
@@ -260,16 +285,16 @@ export function startScheduler() {
   };
 
   // 启动时立即采集一次行情，避免刚部署时库里为空
-  quoteNextRunAt = Date.now() + QUOTE_INTERVAL_MS;
+  runtime.quoteNextRunAt = Date.now() + QUOTE_INTERVAL_MS;
   void collectQuotesOnce().catch((error) => reportError('行情采集', error));
   const quoteTimer = setInterval(() => {
-    quoteNextRunAt = Date.now() + QUOTE_INTERVAL_MS;
+    runtime.quoteNextRunAt = Date.now() + QUOTE_INTERVAL_MS;
     void collectQuotesOnce().catch((error) => reportError('行情采集', error));
   }, QUOTE_INTERVAL_MS);
 
   const scheduleNextEtf = () => {
     const delay = Math.max(1000, nextShanghaiDailyTimestamp(ETF_COLLECT_HOUR, ETF_COLLECT_MINUTE) - Date.now());
-    etfNextRunAt = Date.now() + delay;
+    runtime.etfNextRunAt = Date.now() + delay;
     setTimeout(() => {
       void collectEtfOnce()
         .then((result) => {

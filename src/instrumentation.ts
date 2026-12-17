@@ -7,4 +7,9 @@ export async function register() {
 
   const { startScheduler } = await import('@/lib/scheduler');
   startScheduler();
+
+  // 尽早预热沪深300指数快照，避免首次访问恰逢上游限流而没有指数线。
+  // 不 await：预热可能重试到 10 秒，不能阻塞服务启动。
+  const { warmupIndexHistory } = await import('@/lib/index-history');
+  void warmupIndexHistory();
 }

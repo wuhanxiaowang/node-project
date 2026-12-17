@@ -11,7 +11,6 @@ import { createClient } from '@supabase/supabase-js';
 const ETF_CONFIG = [
   { secid: '1.510300', code: '510300', name: '沪深300ETF华泰柏瑞', category: '沪深300' },
   { secid: '1.510310', code: '510310', name: '沪深300ETF易方达', category: '沪深300' },
-  { secid: '0.159919', code: '159919', name: '沪深300ETF嘉实', category: '沪深300' },
   { secid: '1.510050', code: '510050', name: '上证50ETF华夏', category: '上证50' },
   { secid: '1.510500', code: '510500', name: '中证500ETF南方', category: '中证500' },
   { secid: '1.512100', code: '512100', name: '中证1000ETF南方', category: '中证1000' },

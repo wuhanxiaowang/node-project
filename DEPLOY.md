@@ -251,7 +251,7 @@ docker run -d --name node-project -p 3000:3000 \
 
 ### ETF 份额追踪（Supabase 数据库）
 
-`/etf-share` 页面追踪 8 只核心宽基 ETF（6 只沪市 + 2 只创业板）的每日份额，数据存在 **Supabase（免费 PostgreSQL 云库）**。数据存在云端，不再有本地 `.db` 文件——重新构建、换服务器、容器重建都不会丢失历史。
+`/etf-share` 页面追踪 9 只核心宽基 ETF（7 只沪市 + 2 只创业板）的每日份额，数据存在 **Supabase（免费 PostgreSQL 云库）**。数据存在云端，不再有本地 `.db` 文件——重新构建、换服务器、容器重建都不会丢失历史。
 
 #### 第一步：创建 Supabase 项目并建表
 
@@ -340,7 +340,7 @@ SUPABASE_SECRET_KEY=sb_secret_xxxxxxxx
 
 - **线上 1Panel**：运行环境 → 环境变量，添加同名两项。若用 Docker/systemd，同样通过环境变量注入。
 
-配好后重启服务，访问 `/etf-share`，点「立即采集」应返回 `采集成功：8 只 ETF`。
+配好后重启服务，访问 `/etf-share`，点「立即采集」应返回 `采集成功：9 只 ETF`。
 
 #### 定时任务
 

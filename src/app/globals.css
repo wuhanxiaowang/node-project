@@ -1970,6 +1970,214 @@ a {
   border-radius: 50%;
 }
 
+/* 右轴指数切换 */
+.index-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 14px;
+  padding: 12px 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-card);
+}
+.index-switcher-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-primary-deep);
+}
+.index-switcher-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.index-switcher-btn {
+  padding: 5px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-muted);
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.index-switcher-btn:hover {
+  color: var(--color-primary-deep);
+  border-color: var(--color-secondary);
+}
+.index-switcher-btn.is-active {
+  background: var(--color-primary);
+  color: #ffffff;
+  border-color: var(--color-primary);
+  font-weight: 600;
+}
+
+/* 连续净申购徽标 */
+.net-streak {
+  color: var(--color-secondary);
+}
+.net-streak strong {
+  color: var(--color-primary-deep);
+  font-size: 15px;
+}
+.net-streak.is-hot {
+  color: #dc2626;
+}
+.net-streak.is-hot strong {
+  color: #dc2626;
+}
+
+/* 底部共振信号卡 */
+.bottom-signal-card {
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-border);
+  border-left: 5px solid var(--color-muted-foreground);
+  border-radius: var(--radius-sm);
+  background: var(--color-card);
+  box-shadow: var(--shadow-soft);
+}
+.bottom-signal-card.level-strong { border-left-color: #dc2626; }
+.bottom-signal-card.level-accumulate { border-left-color: #d97706; }
+.bottom-signal-card.level-probe { border-left-color: #0284c7; }
+.bottom-signal-card.level-neutral { border-left-color: #a8a29e; }
+
+.bottom-signal-main {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.bottom-signal-score {
+  display: flex;
+  align-items: baseline;
+  flex: none;
+  min-width: 92px;
+}
+.bottom-signal-score-num {
+  font-family: var(--font-display);
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--color-primary-deep);
+}
+.level-strong .bottom-signal-score-num { color: #dc2626; }
+.level-accumulate .bottom-signal-score-num { color: #b45309; }
+.level-probe .bottom-signal-score-num { color: #0369a1; }
+.bottom-signal-score-max {
+  font-size: 14px;
+  color: var(--color-muted-foreground);
+  margin-left: 2px;
+}
+.bottom-signal-text { min-width: 0; }
+.bottom-signal-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--color-primary-deep);
+}
+.level-strong .bottom-signal-title { color: #dc2626; }
+.level-accumulate .bottom-signal-title { color: #b45309; }
+.level-probe .bottom-signal-title { color: #0369a1; }
+.bottom-signal-gap {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.bottom-signal-gap strong {
+  color: var(--color-primary-deep);
+}
+.bottom-signal-detail {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+}
+.bottom-signal-detail strong {
+  color: var(--color-primary-deep);
+  font-variant-numeric: tabular-nums;
+}
+
+.bottom-signal-backtest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--color-border);
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.bottom-signal-backtest strong { color: var(--color-primary-deep); }
+.bottom-signal-bt-label {
+  font-weight: 600;
+  color: var(--color-secondary);
+}
+.bottom-signal-bt-base {
+  margin-left: auto;
+  color: var(--color-muted-foreground);
+}
+.bottom-signal-note {
+  font-size: 11px;
+  color: var(--color-muted-foreground);
+  opacity: 0.85;
+}
+
+/* 份额分位徽标（越高资金越集中，≥90% 高亮） */
+.share-percentile {
+  color: var(--color-secondary);
+}
+.share-percentile strong {
+  color: var(--color-primary-deep);
+  font-size: 15px;
+}
+.share-percentile.is-extreme {
+  color: #dc2626;
+}
+.share-percentile.is-extreme strong {
+  color: #dc2626;
+}
+
+/* 资金平均成本线（右轴水平虚线，深紫区别于份额红/指数蓝） */
+.cost-line {
+  stroke: #7c3aed;
+  stroke-width: 1.6;
+  stroke-dasharray: 8 5;
+  opacity: 0.85;
+}
+.cost-line-label {
+  fill: #7c3aed;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 每日净申购柱状图 */
+.share-net-head {
+  margin: 14px 0 2px;
+}
+.share-net-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+}
+
+/* tooltip 内的当日净申购 */
+.share-tooltip-net {
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px dashed var(--color-border);
+}
+.share-tooltip-net.is-in { color: #dc2626; }
+.share-tooltip-net.is-out { color: #16a34a; }
+
 @media (max-width: 640px) {
   .share-trend-hint { display: none; }
   .share-tooltip { min-width: 150px; }

@@ -28,6 +28,7 @@ const SSE_ETFS = [
   { code: '510500', name: '中证500ETF南方', category: '中证500' },
   { code: '512100', name: '中证1000ETF南方', category: '中证1000' },
   { code: '588000', name: '科创50ETF华夏', category: '科创50' },
+  { code: '588080', name: '科创50ETF易方达', category: '科创50' },
 ];
 const CODE_SET = new Set(SSE_ETFS.map((e) => e.code));
 

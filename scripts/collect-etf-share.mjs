@@ -15,6 +15,7 @@ const ETF_CONFIG = [
   { secid: '1.510500', code: '510500', name: '中证500ETF南方', category: '中证500' },
   { secid: '1.512100', code: '512100', name: '中证1000ETF南方', category: '中证1000' },
   { secid: '1.588000', code: '588000', name: '科创50ETF华夏', category: '科创50' },
+  { secid: '1.588080', code: '588080', name: '科创50ETF易方达', category: '科创50' },
   { secid: '0.159915', code: '159915', name: '创业板ETF易方达', category: '创业板' },
   { secid: '0.159977', code: '159977', name: '创业板ETF天弘', category: '创业板' },
 ];

@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVENTS, PHASES, type MarketEvent, type PhaseBand } from '@/lib/etf-share/events';
+import { computeBottomSignal, backtestBottomSignal, type BottomSignalInput } from '@/lib/etf-share/bottom-signal';
+import { INDEX_CONFIG, DEFAULT_INDEX_KEY } from '@/lib/index-history/config';
 
 interface HistoryData {
   dates: string[];
@@ -21,6 +23,8 @@ interface IndexHistory {
 const COLORS = ['#dc2626', '#b45309', '#d97706', '#16a34a', '#0891b2', '#7c3aed', '#db2777', '#ca8a04', '#4f46e5'];
 /** 指数线固定色（与份额多色区分），用冷色蓝灰 */
 const INDEX_COLOR = '#1d4ed8';
+/** 默认只显示创业板ETF易方达，其余曲线初始隐藏（用户可自行切换） */
+const DEFAULT_VISIBLE_CODE = '159915';
 /** 覆盖 2020 年至今的历史份额 */
 const HISTORY_DAYS = 3000;
 /** 折线绘制时最多取 240 个点：鼠标悬停仍读取完整序列，不影响数值精度 */
@@ -32,6 +36,13 @@ const H = 440;
 const PAD = { left: 66, right: 66, top: 26, bottom: 56 };
 const PLOT_W = W - PAD.left - PAD.right;
 const PLOT_H = H - PAD.top - PAD.bottom;
+
+/** 净申购柱状图尺寸（与主图共用横向 PAD，保证日期对齐） */
+const BAR_H = 150;
+const BAR_PAD = { top: 24, bottom: 26 };
+const BAR_PLOT_H = BAR_H - BAR_PAD.top - BAR_PAD.bottom;
+const NET_IN_COLOR = '#dc2626'; // 净申购（流入）用红，符合国内习惯
+const NET_OUT_COLOR = '#16a34a'; // 净赎回（流出）用绿
 
 /** 时间区间快捷选项：days 为向前回溯的交易日数量，0 表示全部 */
 const RANGE_PRESETS = [
@@ -79,12 +90,16 @@ export function EtfShareChart() {
   const [collecting, setCollecting] = useState(false);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [showIndex, setShowIndex] = useState(true);
+  const [indexKey, setIndexKey] = useState(DEFAULT_INDEX_KEY);
+  const [indexLoading, setIndexLoading] = useState(false);
   const [showEvents, setShowEvents] = useState(false);
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   /** 当前放大的时间区间（全局索引）；null 表示显示全部 */
   const [range, setRange] = useState<{ start: number; end: number } | null>(null);
   /** 默认区间只自动应用一次，避免覆盖用户后续手动选择 */
   const defaultRangeApplied = useRef(false);
+  /** 默认只显示一条曲线，也只自动应用一次 */
+  const defaultHiddenApplied = useRef(false);
   const svgRef = useRef<SVGSVGElement>(null);
   const brushRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ mode: DragMode; x: number; start: number; end: number } | null>(null);
@@ -103,19 +118,30 @@ export function EtfShareChart() {
         if (active) setLoading(false);
       });
 
-    fetch('/api/index-history', { cache: 'no-store' })
-      .then((r) => (r.ok ? (r.json() as Promise<IndexHistory>) : null))
-      .then((next) => {
-        if (active && next && next.dates?.length) setIndexData(next);
-      })
-      .catch(() => {
-        // 指数不可用时静默降级
-      });
-
     return () => {
       active = false;
     };
   }, []);
+
+  // 指数随所选 key 独立加载；切换时先清空旧数据，避免短暂显示错误曲线
+  useEffect(() => {
+    let active = true;
+    setIndexLoading(true);
+    setIndexData(EMPTY_INDEX);
+    fetch(`/api/index-history?key=${encodeURIComponent(indexKey)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? (r.json() as Promise<IndexHistory>) : null))
+      .then((next) => {
+        if (!active) return;
+        if (next && next.dates?.length) setIndexData(next);
+        setIndexLoading(false);
+      })
+      .catch(() => {
+        if (active) setIndexLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [indexKey]);
 
   const collect = async () => {
     setCollecting(true);
@@ -140,15 +166,21 @@ export function EtfShareChart() {
   const dates = data.dates;
   const n = dates.length;
 
-  // 数据到位后默认展示「近3年」（750 个交易日），只应用一次
+  // 数据到位后设置默认视图，均只应用一次，不覆盖用户后续手动选择
   useEffect(() => {
+    if (data.series.length === 0) return;
+    if (!defaultHiddenApplied.current) {
+      defaultHiddenApplied.current = true;
+      // 默认只显示创业板ETF易方达，其余曲线隐藏
+      setHidden(new Set(data.series.filter((s) => s.code !== DEFAULT_VISIBLE_CODE).map((s) => s.code)));
+    }
     if (!defaultRangeApplied.current && n > 1) {
       defaultRangeApplied.current = true;
-      const preset = RANGE_PRESETS.find((p) => p.label === '近3年');
+      const preset = RANGE_PRESETS.find((p) => p.label === '近3月');
       const days = preset?.days ?? 0;
       if (days > 0 && n - 1 > days) setRange({ start: n - 1 - days, end: n - 1 });
     }
-  }, [n]);
+  }, [n, data.series]);
 
   // 把当前区间夹到有效索引范围内（数据更新后也不会越界）
   const rawStart = range ? range.start : 0;
@@ -188,6 +220,70 @@ export function EtfShareChart() {
     [viewDates, indexMap],
   );
   const hasIndex = showIndex && viewIndex.some((v) => v != null);
+  const currentIndex = INDEX_CONFIG.find((i) => i.key === indexKey) ?? INDEX_CONFIG[0];
+  const currentIndexName = indexData.name || currentIndex.name;
+
+  // 底部信号：以量价背离为核心的综合打分 + 历史回测，逻辑在纯函数模块中（经两个板块回测验证）
+  const bottomInput = useMemo<BottomSignalInput>(() => {
+    const totalShare: (number | null)[] = [];
+    for (let i = 0; i < n; i++) {
+      let sum = 0;
+      let has = false;
+      for (const s of visible) {
+        const v = s.data[i];
+        if (v != null) {
+          sum += v;
+          has = true;
+        }
+      }
+      totalShare.push(has ? sum : null);
+    }
+    const close = dates.map((d) => indexMap.get(d) ?? null);
+    return { dates, share: totalShare, close };
+  }, [dates, visible, n, indexMap]);
+
+  const bottomSignal = useMemo(() => computeBottomSignal(bottomInput), [bottomInput]);
+  const backtest = useMemo(() => backtestBottomSignal(bottomInput), [bottomInput]);
+
+  // 每日净申购（亿份）：对每只 ETF，仅在当天与前一天都有份额时计入差值。
+  // 这样科创50ETF 上市首日等"从无到有"的跳变不会被误算成巨额净申购。
+  const dailyNet = useMemo(() => {
+    const out: (number | null)[] = new Array(n).fill(null);
+    if (data.series.length === 0 || n < 2) return out;
+    for (let i = 1; i < n; i++) {
+      let sum = 0;
+      let has = false;
+      for (const s of data.series) {
+        const cur = s.data[i];
+        const prev = s.data[i - 1];
+        if (cur != null && prev != null) {
+          sum += cur - prev;
+          has = true;
+        }
+      }
+      out[i] = has ? sum : null;
+    }
+    return out;
+  }, [data.series, n]);
+
+  // 当前连续净申购天数：全区间口径，从最新交易日往前数，遇到净赎回即止
+  const streak = useMemo(() => {
+    let count = 0;
+    for (let i = dailyNet.length - 1; i >= 0; i--) {
+      const v = dailyNet[i];
+      if (v == null || v <= 1e-4) break;
+      count++;
+    }
+    return count;
+  }, [dailyNet]);
+
+  // 当前视图区间的净申购序列与绝对值上限（用于柱状图高度）
+  const viewNet = useMemo(() => dailyNet.slice(viewStart, viewEnd + 1), [dailyNet, viewStart, viewEnd]);
+  const netMax = useMemo(() => {
+    let m = 0;
+    for (const v of viewNet) if (v != null) m = Math.max(m, Math.abs(v));
+    return m > 0 ? m : 1;
+  }, [viewNet]);
 
   // 纵轴范围：仅根据当前区间、当前显示的曲线计算
   const { yMin, yMax, ticks } = useMemo(() => {
@@ -416,6 +512,7 @@ export function EtfShareChart() {
           .sort((a, b) => (b.value as number) - (a.value as number))
       : [];
   const hoverIndexValue = hoverIndex != null ? viewIndex[hoverIndex] : null;
+  const hoverNet = hoverIndex != null ? viewNet[hoverIndex] : null;
   const hoverEvent =
     hoverIndex != null
       ? eventMarkers.find((m) => Math.abs(m.i - hoverIndex) <= 1)?.event ?? null
@@ -427,7 +524,7 @@ export function EtfShareChart() {
         <div>
           <span className="fin-eyebrow">ETF SHARE TRACKER</span>
           <h1 className="fin-title">宽基份额追踪</h1>
-          <p className="fin-subtitle">每日采集 · Supabase 存储 · 覆盖 8 只宽基 ETF</p>
+          <p className="fin-subtitle">每日采集 · Supabase 存储 · 覆盖 9 只宽基 ETF</p>
         </div>
         <button className="collect-btn" onClick={collect} disabled={collecting}>
           {collecting ? '采集中…' : '立即采集'}
@@ -445,9 +542,81 @@ export function EtfShareChart() {
         <span>已记录 <strong>{data.dates.length}</strong> 个交易日</span>
         <span className="fin-summary-divider" aria-hidden="true" />
         <span>跟踪 <strong>{data.series.length}</strong> 只 ETF</span>
-        <span className="fin-summary-divider" aria-hidden="true" />
-        <span>{dates.length > 0 ? `${dates[0]} 至 ${dates[dates.length - 1]}` : '暂无历史数据'}</span>
-      </div>
+          <span className="fin-summary-divider" aria-hidden="true" />
+          <span>{dates.length > 0 ? `${dates[0]} 至 ${dates[dates.length - 1]}` : '暂无历史数据'}</span>
+          {streak > 0 && (
+            <>
+              <span className="fin-summary-divider" aria-hidden="true" />
+              <span className={`net-streak${streak >= 3 ? ' is-hot' : ''}`}>
+                连续 <strong>{streak}</strong> 日净申购
+              </span>
+            </>
+          )}
+          {bottomSignal?.sharePercentile != null && (
+            <>
+              <span className="fin-summary-divider" aria-hidden="true" />
+              <span
+                className={`share-percentile${bottomSignal.sharePercentile >= 90 ? ' is-extreme' : ''}`}
+                title={`当前可见 ETF 合计份额处于近3年 ${bottomSignal.sharePercentile}% 分位，越高说明资金流入越集中`}
+              >
+                份额分位 <strong>{bottomSignal.sharePercentile}%</strong>
+              </span>
+            </>
+          )}
+        </div>
+
+        {/* 底部共振信号卡：以量价背离为核心，分数越高越接近底部区域；附历史回测验证 */}
+        {bottomSignal.level !== 'insufficient' && (
+          <div className={`bottom-signal-card level-${bottomSignal.level}`}>
+            <div className="bottom-signal-main">
+              <div className="bottom-signal-score">
+                <span className="bottom-signal-score-num">{bottomSignal.score}</span>
+                <span className="bottom-signal-score-max">/100</span>
+              </div>
+              <div className="bottom-signal-text">
+                <div className="bottom-signal-title">
+                  底部信号：{
+                    bottomSignal.level === 'strong'
+                      ? '强底部 · 可加满'
+                      : bottomSignal.level === 'accumulate'
+                        ? '承接区 · 第二批'
+                        : bottomSignal.level === 'probe'
+                          ? '试仓区 · 第一批'
+                          : '暂无明显信号'
+                  }
+                </div>
+                <div className="bottom-signal-detail">
+                  近20日 <strong>{bottomSignal.divergenceDays}</strong> 天「份额增·指数跌」承接
+                  {bottomSignal.deviation != null && (
+                    <> · 现价{bottomSignal.deviation >= 0 ? '高于' : '低于'}成本线 <strong>{Math.abs(bottomSignal.deviation).toFixed(1)}%</strong></>
+                  )}
+                </div>
+                {bottomSignal.gap && (
+                  <div className="bottom-signal-gap">
+                    距 85 分强底部还差：
+                    {bottomSignal.gap.needDivDays > 0 && (
+                      <>背离 <strong>{bottomSignal.gap.needDivDays}</strong> 天</>
+                    )}
+                    {bottomSignal.gap.needDivDays > 0 && bottomSignal.gap.targetPrice != null && '，且'}
+                    {bottomSignal.gap.targetPrice != null && (
+                      <>跌破 <strong>{bottomSignal.gap.targetPrice.toFixed(0)}</strong> 点（低于成本线 {bottomSignal.gap.needDevPct.toFixed(1)}%）</>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+            {backtest.signalCount > 0 && (
+              <div className="bottom-signal-backtest">
+                <span className="bottom-signal-bt-label">历史回测（强信号≥85）</span>
+                <span>信号 {backtest.signalCount} 次</span>
+                <span>20日胜率 <strong>{backtest.win20.toFixed(0)}%</strong> / 均 <strong className={backtest.avg20 >= 0 ? 'up-text' : 'down-text'}>{backtest.avg20 >= 0 ? '+' : ''}{backtest.avg20.toFixed(1)}%</strong></span>
+                <span>60日胜率 <strong>{backtest.win60.toFixed(0)}%</strong> / 均 <strong className={backtest.avg60 >= 0 ? 'up-text' : 'down-text'}>{backtest.avg60 >= 0 ? '+' : ''}{backtest.avg60.toFixed(1)}%</strong></span>
+                <span className="bottom-signal-bt-base">同期基准 {backtest.baselineWin20.toFixed(0)}%</span>
+              </div>
+            )}
+            <div className="bottom-signal-note">60~84 分只是分批观察区，历史胜率并不占优（20 日约 30%~45%），建议小仓试探；85 分以上才是回测验证过的强信号。仅为量化研究参考，不构成投资建议；底部是区间不是点，可反复磨底。</div>
+          </div>
+        )}
 
       {data.dates.length === 0 ? (
         <div className="empty-state">
@@ -457,7 +626,7 @@ export function EtfShareChart() {
         <>
           <div className="share-trend-head">
             <span className="share-trend-title">每日份额变化</span>
-            <span className="share-trend-unit">左轴 亿份 · 右轴 沪深300</span>
+            <span className="share-trend-unit">左轴 亿份 · 右轴 {currentIndexName}</span>
             {zoomed ? (
               <span className="share-trend-hint">
                 当前区间：{viewDates[0]} 至 {viewDates[viewN - 1]}
@@ -474,7 +643,7 @@ export function EtfShareChart() {
               viewBox={`0 0 ${W} ${H}`}
               preserveAspectRatio="xMidYMid meet"
               role="img"
-              aria-label="ETF 每日份额折线图，左轴为份额亿份，右轴为沪深300指数"
+              aria-label={`ETF 每日份额折线图，左轴为份额亿份，右轴为${currentIndexName}指数`}
               onMouseMove={handleMove}
               onMouseLeave={() => setHoverIndex(null)}
             >
@@ -584,6 +753,28 @@ export function EtfShareChart() {
                   />
                 ))}
 
+              {/* 资金平均成本线（右轴，水平虚线）：指数在下方=资金浮亏=底部区域特征 */}
+              {hasIndex && bottomSignal?.costLine != null && (
+                <g className="cost-line-group">
+                  <line
+                    x1={PAD.left}
+                    x2={W - PAD.right}
+                    y1={yForIndex(bottomSignal.costLine)}
+                    y2={yForIndex(bottomSignal.costLine)}
+                    className="cost-line"
+                  />
+                  <text
+                    x={PAD.left + 8}
+                    y={yForIndex(bottomSignal.costLine) - 6}
+                    className="cost-line-label"
+                  >
+                    资金成本线 {bottomSignal.costLine.toFixed(0)}
+                    {bottomSignal.deviation != null &&
+                      `（现价${bottomSignal.deviation >= 0 ? '高于' : '低于'}${Math.abs(bottomSignal.deviation).toFixed(1)}%）`}
+                  </text>
+                </g>
+              )}
+
               {/* 每个 ETF 一条折线，null 值处断开；绘制时抽稀，悬停仍用完整数据 */}
               {viewSeries.map((s) => {
                 const color = colorOf.get(s.code) ?? '#92400e';
@@ -661,12 +852,84 @@ export function EtfShareChart() {
               )}
             </svg>
 
-            {hoverIndex != null && (hoverItems.length > 0 || hoverIndexValue != null) && (
+            {/* 每日净申购柱状图：红=净申购(份额增加)，绿=净赎回，与主图共用时间区间和 hover */}
+            <div className="share-trend-head share-net-head">
+              <span className="share-trend-title">每日净申购</span>
+              <span className="share-trend-unit">
+                单位 亿份 · 红=申购 / 绿=赎回 · 9 只合计{viewN > 400 ? '（区间较密，柱子呈密度带）' : ''}
+              </span>
+            </div>
+            <svg
+              className="share-net-svg"
+              viewBox={`0 0 ${W} ${BAR_H}`}
+              preserveAspectRatio="xMidYMid meet"
+              role="img"
+              aria-label="ETF 每日净申购柱状图，红色为净申购，绿色为净赎回"
+              onMouseMove={handleMove}
+              onMouseLeave={() => setHoverIndex(null)}
+            >
+              {/* 零轴 */}
+              <line
+                x1={PAD.left}
+                x2={W - PAD.right}
+                y1={BAR_PAD.top + BAR_PLOT_H / 2}
+                y2={BAR_PAD.top + BAR_PLOT_H / 2}
+                className="chart-axis"
+              />
+              {/* 柱：从零轴向上下延伸；抽稀时按区间聚合取代表值，保证可见 */}
+              {viewNet.map((v, i) => {
+                if (v == null) return null;
+                const x = xFor(i);
+                const slot = viewN > 1 ? PLOT_W / (viewN - 1) : PLOT_W;
+                const barW = Math.max(0.4, Math.min(slot * 0.62, 14));
+                const h = (Math.abs(v) / netMax) * (BAR_PLOT_H / 2);
+                const y = v > 0 ? BAR_PAD.top + BAR_PLOT_H / 2 - h : BAR_PAD.top + BAR_PLOT_H / 2;
+                const isHover = hoverIndex === i;
+                return (
+                  <rect
+                    key={`net-${i}`}
+                    x={x - barW / 2}
+                    y={y}
+                    width={barW}
+                    height={Math.max(h, 0.6)}
+                    fill={v > 0 ? NET_IN_COLOR : NET_OUT_COLOR}
+                    opacity={isHover ? 1 : 0.78}
+                  />
+                );
+              })}
+              {/* 零轴标签与峰值标签 */}
+              <text x={PAD.left - 10} y={BAR_PAD.top + BAR_PLOT_H / 2} textAnchor="end" dominantBaseline="central" className="chart-axis-label">
+                0
+              </text>
+              <text x={PAD.left - 10} y={BAR_PAD.top + 4} textAnchor="end" dominantBaseline="central" className="chart-axis-label">
+                +{netMax.toFixed(0)}
+              </text>
+              <text x={PAD.left - 10} y={BAR_PAD.top + BAR_PLOT_H} textAnchor="end" dominantBaseline="central" className="chart-axis-label">
+                -{netMax.toFixed(0)}
+              </text>
+              {/* hover 竖线 */}
+              {hoverIndex != null && hoverNet != null && (
+                <line
+                  x1={xFor(hoverIndex)}
+                  x2={xFor(hoverIndex)}
+                  y1={BAR_PAD.top}
+                  y2={BAR_PAD.top + BAR_PLOT_H}
+                  className="chart-crosshair"
+                />
+              )}
+            </svg>
+
+            {hoverIndex != null && (hoverItems.length > 0 || hoverIndexValue != null || hoverNet != null) && (
               <div
                 className="share-tooltip"
                 style={{ left: `clamp(8px, ${((xFor(hoverIndex) / W) * 100).toFixed(2)}%, calc(100% - 258px))` }}
               >
                 <div className="share-tooltip-date">{viewDates[hoverIndex]}</div>
+                {hoverNet != null && (
+                  <div className={`share-tooltip-net${hoverNet >= 0 ? ' is-in' : ' is-out'}`}>
+                    当日净申购 {hoverNet >= 0 ? '+' : ''}{hoverNet.toFixed(2)} 亿份
+                  </div>
+                )}
                 {hoverEvent && (
                   <div className={`share-tooltip-event share-tooltip-event-${hoverEvent.tone}`}>
                     <span className="share-tooltip-event-label">{hoverEvent.label}</span>
@@ -683,7 +946,7 @@ export function EtfShareChart() {
                 {hoverIndexValue != null && showIndex && (
                   <div className="share-tooltip-row share-tooltip-row-index">
                     <span className="share-tooltip-dot" style={{ background: INDEX_COLOR }} />
-                    <span className="share-tooltip-name">沪深300</span>
+                    <span className="share-tooltip-name">{currentIndexName}</span>
                     <span className="share-tooltip-value">{hoverIndexValue.toFixed(2)}</span>
                   </div>
                 )}
@@ -763,6 +1026,24 @@ export function EtfShareChart() {
             )}
           </div>
 
+          {/* 右轴指数切换：看哪只 ETF 就切到对应指数，对比才有意义 */}
+          <div className="index-switcher">
+            <span className="index-switcher-label">右轴指数{indexLoading ? ' · 加载中…' : ''}</span>
+            <div className="index-switcher-buttons" role="group" aria-label="右轴指数选择">
+              {INDEX_CONFIG.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={`index-switcher-btn${item.key === indexKey ? ' is-active' : ''}`}
+                  onClick={() => setIndexKey(item.key)}
+                  aria-pressed={item.key === indexKey}
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* 图例：点击可显示/隐藏对应曲线，纵轴随之自适应 */}
           <div className="share-legend">
             <div className="share-legend-bar">
@@ -785,7 +1066,7 @@ export function EtfShareChart() {
                   onClick={() => setShowIndex((v) => !v)}
                   aria-pressed={showIndex}
                 >
-                  沪深300指数{showIndex ? '（显示）' : '（隐藏）'}
+                  {currentIndexName}指数{showIndex ? '（显示）' : '（隐藏）'}
                 </button>
                 <button
                   className={`share-legend-reset${showEvents ? ' is-on' : ''}`}
@@ -814,9 +1095,9 @@ export function EtfShareChart() {
                 );
               })}
               {showIndex && (
-                <span className="share-legend-item share-legend-item-index" aria-label="沪深300指数，右轴">
+                <span className="share-legend-item share-legend-item-index" aria-label={`${currentIndexName}指数，右轴`}>
                   <span className="share-legend-swatch share-legend-swatch-index" style={{ background: INDEX_COLOR }} />
-                  <span className="share-legend-name">沪深300（右轴）</span>
+                  <span className="share-legend-name">{currentIndexName}（右轴）</span>
                 </span>
               )}
             </div>
@@ -825,8 +1106,8 @@ export function EtfShareChart() {
       )}
 
       <p className="fin-disclaimer">
-        数据来源：份额来自东方财富场内基金实时份额接口（每日采集，重复采集会覆盖）；沪深300指数来自新浪财经历史行情接口（右轴叠加，加载失败时自动隐藏）。
-        份额变化受申赎、套利等多因素影响，不等同于国家队单一行为。事件与阶段标注仅为公开信息整理，仅供参考，不构成投资建议。
+        数据来源：份额来自东方财富场内基金实时份额接口（每日采集，重复采集会覆盖）；右轴指数来自新浪财经历史行情接口，可在 6 只宽基指数间切换（本地快照兜底，加载失败时自动隐藏）。
+        份额变化受申赎、套利等多因素影响，不等同于国家队单一行为；份额是资金量、指数是价格，两者不必然同向，且需选择同类标的对比才有意义。事件与阶段标注仅为公开信息整理，仅供参考，不构成投资建议。
       </p>
     </main>
   );

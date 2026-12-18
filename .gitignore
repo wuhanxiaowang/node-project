@@ -37,6 +37,9 @@ yarn-error.log*
 /data/*.db-wal
 /data/index-history*.json
 /data/index-history*.json.*.tmp
+/data/etf-price-*.json
+/data/etf-price-*.json.*.tmp
+/data/*.log
 
 # generated analysis reports
 *-analysis-*.html

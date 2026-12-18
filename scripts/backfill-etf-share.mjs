@@ -11,17 +11,20 @@
  *   node --env-file=.env.local scripts/backfill-etf-share.mjs 90
  * 例：从 2020-01-01 至今（约 2542 个自然日）
  *   node --env-file=.env.local scripts/backfill-etf-share.mjs 2542
+ * 例：回补行业主题 6 只（--sector 参数）
+ *   node --env-file=.env.local scripts/backfill-etf-share.mjs 2542 --sector
  */
 import { createClient } from '@supabase/supabase-js';
 
-const DAYS = Number(process.argv[2] ?? 90);
+const IS_SECTOR = process.argv.includes('--sector');
+const DAYS = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 90);
 if (!Number.isFinite(DAYS) || DAYS <= 0) {
   console.error('天数参数无效，应为正整数，如 90');
   process.exit(1);
 }
 
-/** 需要回补的沪市 ETF（secid 前缀 1 = 上交所，交易所代码 510/588 开头） */
-const SSE_ETFS = [
+/** 宽基沪市 ETF（secid 前缀 1 = 上交所） */
+const BROAD_ETFS = [
   { code: '510300', name: '沪深300ETF华泰柏瑞', category: '沪深300' },
   { code: '510310', name: '沪深300ETF易方达', category: '沪深300' },
   { code: '510050', name: '上证50ETF华夏', category: '上证50' },
@@ -30,6 +33,18 @@ const SSE_ETFS = [
   { code: '588000', name: '科创50ETF华夏', category: '科创50' },
   { code: '588080', name: '科创50ETF易方达', category: '科创50' },
 ];
+
+/** 行业主题 6 只（每个方向一只，category 存方向名） */
+const SECTOR_ETFS = [
+  { code: '512480', name: '半导体ETF（国联安）', category: '半导体' },
+  { code: '512690', name: '酒ETF（鹏华）', category: '白酒' },
+  { code: '512660', name: '军工ETF（国泰）', category: '军工' },
+  { code: '515880', name: '通信ETF（国泰）', category: '通信5G' },
+  { code: '512170', name: '医疗ETF（华宝）', category: '医药医疗' },
+  { code: '515790', name: '光伏ETF（华泰柏瑞）', category: '光伏新能源' },
+];
+
+const SSE_ETFS = IS_SECTOR ? SECTOR_ETFS : BROAD_ETFS;
 const CODE_SET = new Set(SSE_ETFS.map((e) => e.code));
 
 /** 并发度与请求间隔：3 并发 + 250ms 间隔，避免长周期回补耗时过久或触发限流 */
@@ -109,7 +124,7 @@ async function fetchSseSharesWithRetry(date) {
 
 const dates = recentDates(DAYS);
 console.log(
-  `准备回补 ${dates.length} 个交易日（近 ${DAYS} 天），沪市 ${SSE_ETFS.length} 只 ETF，并发 ${CONCURRENCY}`,
+  `准备回补 ${dates.length} 个交易日（近 ${DAYS} 天），${IS_SECTOR ? '行业主题' : '宽基'} ${SSE_ETFS.length} 只 ETF，并发 ${CONCURRENCY}`,
 );
 
 let totalRecords = 0;

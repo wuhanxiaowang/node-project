@@ -381,6 +381,12 @@ node --env-file=.env.local scripts/backfill-etf-share.mjs 2542
 
 `2542` 约对应 2020-01-01 至今；只补近 3 个月传 `90` 即可。
 
+**行业主题 6 只**：同一个脚本加 `--sector` 参数即可回补（512480 半导体、512690 白酒、512660 军工、515880 通信、512170 医疗、515790 光伏）：
+
+```bash
+node --env-file=.env.local scripts/backfill-etf-share.mjs 2542 --sector
+```
+
 **深市 ETF（159 开头）**：深交所没有按单日查询的接口，但可以用官方「基金规模」日频 xlsx 导出按日期区间回补。窗口过大时导出可能漏日期，因此脚本按 60 天分段拉取：
 
 ```bash
@@ -391,8 +397,16 @@ node --env-file=.env.local scripts/backfill-etf-share-szse.mjs 2020-01-01 2026-1
 
 回补会按 `(code, trade_date)` upsert，与每日采集的数据自动去重覆盖，可安全重复执行。深市 T 日数据以 T+1 早间版本为准，重复回补可修正当日初始值。
 
+### 行业主题看板（/sector-share）
+
+菜单「行业主题」对应 `/sector-share`，每个方向只选一只 ETF：半导体 512480、白酒 512690、军工 512660、通信 515880、医疗 512170、光伏 515790。份额与宽基共用 `etf_share` 表，但按 `scope=sector` 隔离读取（见 `/api/etf-share/history?days=3000&scope=sector`）；价格走新浪 ETF 日 K，快照落在 `data/etf-price-{code}.json`（不入库）。
+
+- 每日 16:05 的定时任务同时采集宽基与行业份额：宽基走东财，行业走上交所官方接口，避免东财偶发不可达导致行业数据停更。
+- 行业 ETF 存在份额折算（价格腰斩、份额同步放大），页面在画图与算信号前会按 `src/lib/sector-share/normalize.ts` 复权，避免把折算日误判成强底部信号。
+- 底部信号卡会同时显示该行业的历史回测；若回测未跑赢基准或样本不足，会明确提示“信号仅供参考，不建议据此加仓”。
+
 注意：
-1. 首次部署后先手动访问一次 `/api/etf-share/collect`，确认返回 `{"ok":true,"count":9}` 再配定时任务
+1. 首次部署后先手动访问一次 `/api/etf-share/collect`，宽基接口正常时返回 `count:9`，东财不可达时可能只返回行业的 `count:6`（行业数据不受影响）
 2. `@supabase/supabase-js` 是纯 JS 依赖，没有 native 模块编译问题，构建/部署不再有 `better-sqlite3` 的坑
 3. 免费套餐有用量额度（数据库 500MB、每月 5GB 流量），每日 9 条记录远用不完
 

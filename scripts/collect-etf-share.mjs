@@ -18,6 +18,12 @@ const ETF_CONFIG = [
   { secid: '1.588080', code: '588080', name: '科创50ETF易方达', category: '科创50' },
   { secid: '0.159915', code: '159915', name: '创业板ETF易方达', category: '创业板' },
   { secid: '0.159977', code: '159977', name: '创业板ETF天弘', category: '创业板' },
+  { secid: '1.512480', code: '512480', name: '半导体ETF（国联安）', category: '半导体' },
+  { secid: '1.512690', code: '512690', name: '酒ETF（鹏华）', category: '白酒' },
+  { secid: '1.512660', code: '512660', name: '军工ETF（国泰）', category: '军工' },
+  { secid: '1.515880', code: '515880', name: '通信ETF（国泰）', category: '通信5G' },
+  { secid: '1.512170', code: '512170', name: '医疗ETF（华宝）', category: '医药医疗' },
+  { secid: '1.515790', code: '515790', name: '光伏ETF（华泰柏瑞）', category: '光伏新能源' },
 ];
 
 const url = process.env.SUPABASE_URL;

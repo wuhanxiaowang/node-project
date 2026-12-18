@@ -1,4 +1,5 @@
 import { getSupabase } from '@/lib/supabase';
+import { SECTOR_ETF_CONFIG } from '@/lib/sector-share/config';
 
 /** 当前追踪的 9 只宽基 ETF：7 只沪市 + 2 只创业板，均可回补历史份额 */
 export const ETF_CONFIG = [
@@ -13,6 +14,9 @@ export const ETF_CONFIG = [
   { secid: '0.159977', code: '159977', name: '创业板ETF天弘', category: '创业板' },
 ] as const;
 
+/** 宽基 9 只 + 行业主题 6 只：每日定时采集一次，统一写 etf_share 表 */
+export const ALL_ETF_CONFIG = [...ETF_CONFIG, ...SECTOR_ETF_CONFIG] as const;
+
 export interface EtfShareRecord {
   code: string;
   name: string;
@@ -26,51 +30,103 @@ export interface EtfShareRecord {
 /** 数据库表名（在 Supabase SQL Editor 里创建，建表语句见 DEPLOY.md） */
 const TABLE = 'etf_share';
 
+/** 上交所 ETF 份额全量快照（行业 ETF 用它，东财实时接口在部分网络环境不可达） */
+async function fetchSseSectorShares(): Promise<Map<string, { share: number; tradeDate: string }>> {
+  const params = new URLSearchParams({
+    isPagination: 'true',
+    'pageHelp.pageSize': '10000',
+    'pageHelp.pageNo': '1',
+    'pageHelp.beginPage': '1',
+    'pageHelp.cacheSize': '1',
+    'pageHelp.endPage': '1',
+    sqlId: 'COMMON_SSE_ZQPZ_ETFZL_XXPL_ETFGM_SEARCH_L',
+  });
+  const response = await fetch(`https://query.sse.com.cn/commonQuery.do?${params}`, {
+    headers: {
+      Referer: 'https://www.sse.com.cn/',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/88.0 Safari/537.36',
+    },
+    signal: AbortSignal.timeout(15000),
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(`上交所接口返回 ${response.status}`);
+  const json = (await response.json()) as {
+    result?: { SEC_CODE: string; TOT_VOL: string; STAT_DATE: string }[];
+  };
+  const wanted = new Set(SECTOR_ETF_CONFIG.map((etf) => etf.code));
+  const map = new Map<string, { share: number; tradeDate: string }>();
+  for (const row of json.result ?? []) {
+    if (!wanted.has(row.SEC_CODE)) continue;
+    const vol = Number(row.TOT_VOL);
+    if (!Number.isFinite(vol) || vol <= 0) continue;
+    map.set(row.SEC_CODE, { share: vol / 1e4, tradeDate: row.STAT_DATE });
+  }
+  return map;
+}
+
 /** 抓取全部 ETF 当日份额，upsert 到 Supabase（同一天重复采集会覆盖） */
 export async function collectEtfShares(): Promise<{
   count: number;
   tradeDate: string;
   records: EtfShareRecord[];
 }> {
-  const results: (EtfShareRecord | null)[] = await Promise.all(
-    ETF_CONFIG.map(async (etf): Promise<EtfShareRecord | null> => {
-      try {
-        const url = `https://push2.eastmoney.com/api/qt/stock/get?secid=${etf.secid}&fields=f57,f58,f84,f85&_t=${Date.now()}`;
-        const response = await fetch(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
-          signal: AbortSignal.timeout(10000),
-          cache: 'no-store',
-        });
-        if (!response.ok) return null;
-        const json = (await response.json()) as {
-          data?: { f57: string; f58: string; f84: number };
-        };
-        const share = json.data?.f84;
-        if (!share || share <= 0) return null;
+  const now = new Date();
+  const nowTradeDate = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now);
 
-        const now = new Date();
-        const tradeDate = new Intl.DateTimeFormat('en-CA', {
-          timeZone: 'Asia/Shanghai',
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-        }).format(now);
+  const [broadResults, sectorMap] = await Promise.all([
+    Promise.all(
+      ETF_CONFIG.map(async (etf): Promise<EtfShareRecord | null> => {
+        try {
+          const url = `https://push2.eastmoney.com/api/qt/stock/get?secid=${etf.secid}&fields=f57,f58,f84,f85&_t=${Date.now()}`;
+          const response = await fetch(url, {
+            headers: { 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(10000),
+            cache: 'no-store',
+          });
+          if (!response.ok) return null;
+          const json = (await response.json()) as {
+            data?: { f57: string; f58: string; f84: number };
+          };
+          const share = json.data?.f84;
+          if (!share || share <= 0) return null;
+          return {
+            code: etf.code,
+            name: json.data?.f58 || etf.name,
+            category: etf.category,
+            share: share / 1e8,
+            collectedAt: now.toISOString(),
+            tradeDate: nowTradeDate,
+          } satisfies EtfShareRecord;
+        } catch {
+          return null;
+        }
+      }),
+    ),
+    fetchSseSectorShares().catch(() => new Map<string, { share: number; tradeDate: string }>()),
+  ]);
 
-        return {
-          code: etf.code,
-          name: json.data?.f58 || etf.name,
-          category: etf.category,
-          share: share / 1e8,
-          collectedAt: now.toISOString(),
-          tradeDate,
-        } satisfies EtfShareRecord;
-      } catch {
-        return null;
-      }
-    }),
-  );
+  const sectorRecords: EtfShareRecord[] = SECTOR_ETF_CONFIG.flatMap((etf) => {
+    const item = sectorMap.get(etf.code);
+    if (!item) return [];
+    return [{
+      code: etf.code,
+      name: etf.name,
+      category: etf.category,
+      share: item.share,
+      collectedAt: now.toISOString(),
+      tradeDate: item.tradeDate || nowTradeDate,
+    } satisfies EtfShareRecord];
+  });
 
-  const records = results.filter((r): r is EtfShareRecord => r !== null);
+  const records = [
+    ...broadResults.filter((r): r is EtfShareRecord => r !== null),
+    ...sectorRecords,
+  ];
   if (records.length === 0) throw new Error('未能获取任何 ETF 份额数据');
 
   const { error } = await getSupabase()
@@ -100,8 +156,10 @@ export interface EtfShareHistory {
 
 /** 份额每天只采集一次，8 小时内重复访问直接复用结果；手动采集会主动清缓存 */
 const HISTORY_CACHE_MS = 8 * 60 * 60 * 1000;
-const historyCache = new Map<number, { value: EtfShareHistory; expiresAt: number }>();
-const historyInflight = new Map<number, Promise<EtfShareHistory>>();
+/** broad = 宽基 9 只，sector = 行业主题 6 只；两页数据隔离，互不覆盖 */
+export type EtfShareScope = 'broad' | 'sector';
+const historyCache = new Map<string, { value: EtfShareHistory; expiresAt: number }>();
+const historyInflight = new Map<string, Promise<EtfShareHistory>>();
 
 /** 采集成功后调用，让下一次读取立即拿到最新份额 */
 export function invalidateEtfShareHistoryCache() {
@@ -109,27 +167,36 @@ export function invalidateEtfShareHistoryCache() {
 }
 
 /** 读取历史份额，按日期升序（异步，走 Supabase） */
-export async function getEtfShareHistory(days = 365): Promise<EtfShareHistory> {
-  const cached = historyCache.get(days);
+export async function getEtfShareHistory(
+  days = 365,
+  scope: EtfShareScope = 'broad',
+): Promise<EtfShareHistory> {
+  const key = `${scope}:${days}`;
+  const cached = historyCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
-  const inflight = historyInflight.get(days);
+  const inflight = historyInflight.get(key);
   if (inflight) return inflight;
 
-  const task = loadEtfShareHistory(days);
-  historyInflight.set(days, task);
+  const task = loadEtfShareHistory(days, scope);
+  historyInflight.set(key, task);
   try {
     const value = await task;
     if (!value.error) {
-      historyCache.set(days, { value, expiresAt: Date.now() + HISTORY_CACHE_MS });
+      historyCache.set(key, { value, expiresAt: Date.now() + HISTORY_CACHE_MS });
     }
     return value;
   } finally {
-    historyInflight.delete(days);
+    historyInflight.delete(key);
   }
 }
 
-async function loadEtfShareHistory(days: number): Promise<EtfShareHistory> {
+/** 行业主题看板专用入口，只返回 6 只行业 ETF 的份额序列 */
+export function getSectorShareHistory(days = 3000): Promise<EtfShareHistory> {
+  return getEtfShareHistory(days, 'sector');
+}
+
+async function loadEtfShareHistory(days: number, scope: EtfShareScope): Promise<EtfShareHistory> {
   type Row = { code: string; name: string; category: string; share: number; trade_date: string };
   const rows: Row[] = [];
   try {
@@ -187,7 +254,8 @@ async function loadEtfShareHistory(days: number): Promise<EtfShareHistory> {
     else byCode.set(row.code, [row]);
   }
 
-  const series = ETF_CONFIG.filter((etf) => byCode.has(etf.code)).map((etf) => {
+  const config = scope === 'sector' ? SECTOR_ETF_CONFIG : ETF_CONFIG;
+  const series = config.filter((etf) => byCode.has(etf.code)).map((etf) => {
     const items = byCode.get(etf.code)!;
     const map = new Map(items.map((r) => [r.trade_date, r.share]));
     return {

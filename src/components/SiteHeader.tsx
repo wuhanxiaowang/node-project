@@ -7,6 +7,7 @@ const links = [
   { href: '/', label: '首页' },
   { href: '/finance', label: '大金融' },
   { href: '/etf-share', label: '份额追踪' },
+  { href: '/sector-share', label: '行业主题' },
   { href: '/news', label: '新闻' },
   { href: '/tasks', label: '定时任务' },
 ];

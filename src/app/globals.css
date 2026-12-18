@@ -1167,6 +1167,45 @@ a {
   background: var(--color-border);
 }
 
+/* 行业主题方向切换 */
+.sector-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.sector-tab {
+  padding: 7px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+  color: var(--color-muted-foreground);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.sector-tab:hover { border-color: var(--color-secondary); }
+.sector-tab.is-active {
+  border-color: var(--color-secondary);
+  background: var(--color-secondary);
+  color: #fff;
+}
+.fin-footnote {
+  margin-top: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--color-muted-foreground);
+}
+.fin-error { color: #b45309; margin-left: 6px; }
+.sector-signal-warning {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(217, 119, 6, 0.1);
+  color: #b45309;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .up-text { color: #dc2626; }
 .down-text { color: #16a34a; }
 

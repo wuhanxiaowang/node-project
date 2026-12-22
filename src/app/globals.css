@@ -2470,3 +2470,43 @@ a {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* AI 榜单嵌入页：去掉页面容器留白，让 iframe 占满视口剩余高度 */
+body:has(.embed-page) .page-container {
+  max-width: none;
+  padding: 0;
+}
+body:has(.embed-page) .site-footer {
+  max-width: none;
+}
+.embed-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 170px);
+  min-height: 600px;
+}
+.embed-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 32px;
+  font-size: 12px;
+  color: var(--color-muted-foreground);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-card);
+}
+.embed-toolbar a {
+  color: var(--color-primary-deep);
+  text-decoration: none;
+}
+.embed-toolbar a:hover {
+  text-decoration: underline;
+}
+.embed-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}

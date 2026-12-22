@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVENTS, PHASES, type MarketEvent, type PhaseBand } from '@/lib/etf-share/events';
 import { computeBottomSignal, backtestBottomSignal, type BottomSignalInput } from '@/lib/etf-share/bottom-signal';
+import { computeSellScore, backtestSellSignal } from '@/lib/etf-share/sell-signal';
 import { INDEX_CONFIG, DEFAULT_INDEX_KEY } from '@/lib/index-history/config';
+import { computeMacd, sliceMacd, type MacdPoint } from '@/lib/indicator/macd';
+import { ReplayPanel } from '@/components/ReplayPanel';
 
 interface HistoryData {
   dates: string[];
@@ -25,8 +28,8 @@ const COLORS = ['#dc2626', '#b45309', '#d97706', '#16a34a', '#0891b2', '#7c3aed'
 const INDEX_COLOR = '#1d4ed8';
 /** 默认只显示创业板ETF易方达，其余曲线初始隐藏（用户可自行切换） */
 const DEFAULT_VISIBLE_CODE = '159915';
-/** 覆盖 2020 年至今的历史份额 */
-const HISTORY_DAYS = 3000;
+/** 覆盖 2015 年至今的历史份额 */
+const HISTORY_DAYS = 4500;
 /** 折线绘制时最多取 240 个点：鼠标悬停仍读取完整序列，不影响数值精度 */
 const MAX_PLOT_POINTS = 240;
 
@@ -43,6 +46,13 @@ const BAR_PAD = { top: 24, bottom: 26 };
 const BAR_PLOT_H = BAR_H - BAR_PAD.top - BAR_PAD.bottom;
 const NET_IN_COLOR = '#dc2626'; // 净申购（流入）用红，符合国内习惯
 const NET_OUT_COLOR = '#16a34a'; // 净赎回（流出）用绿
+
+/** MACD 副图尺寸（与主图共用横向 PAD，保证日期对齐） */
+const MACD_H = 180;
+const MACD_PAD = { top: 20, bottom: 26 };
+const MACD_PLOT_H = MACD_H - MACD_PAD.top - MACD_PAD.bottom;
+const DIF_COLOR = '#d97706';
+const DEA_COLOR = '#0891b2';
 
 /** 时间区间快捷选项：days 为向前回溯的交易日数量，0 表示全部 */
 const RANGE_PRESETS = [
@@ -244,6 +254,8 @@ export function EtfShareChart() {
 
   const bottomSignal = useMemo(() => computeBottomSignal(bottomInput), [bottomInput]);
   const backtest = useMemo(() => backtestBottomSignal(bottomInput), [bottomInput]);
+  const sellSignal = useMemo(() => computeSellScore(bottomInput), [bottomInput]);
+  const sellBacktest = useMemo(() => backtestSellSignal(bottomInput), [bottomInput]);
 
   // 每日净申购（亿份）：对每只 ETF，仅在当天与前一天都有份额时计入差值。
   // 这样科创50ETF 上市首日等"从无到有"的跳变不会被误算成巨额净申购。
@@ -276,6 +288,30 @@ export function EtfShareChart() {
     }
     return count;
   }, [dailyNet]);
+
+  // MACD 用完整指数序列计算（EMA 不能从可视区间起点重算），再按日期映射到当前视图
+  const macdSeries = useMemo(
+    () => computeMacd(indexData.dates, indexData.close),
+    [indexData],
+  );
+  const viewMacd = useMemo(
+    () => sliceMacd(macdSeries, viewDates),
+    [macdSeries, viewDates],
+  );
+  const macdRange = useMemo(() => {
+    let m = 0;
+    for (const p of viewMacd) {
+      if (p == null) continue;
+      m = Math.max(m, Math.abs(p.dif), Math.abs(p.dea), Math.abs(p.hist));
+    }
+    return m > 0 ? m : 1;
+  }, [viewMacd]);
+
+  // 当前视图内的背离标记（date -> 类型），由 macdSeries 全序列算出后按日期映射
+  const viewDivergences = useMemo(() => {
+    const inView = new Set(viewDates);
+    return macdSeries.divergences.filter((mark) => inView.has(mark.date));
+  }, [macdSeries, viewDates]);
 
   // 当前视图区间的净申购序列与绝对值上限（用于柱状图高度）
   const viewNet = useMemo(() => dailyNet.slice(viewStart, viewEnd + 1), [dailyNet, viewStart, viewEnd]);
@@ -618,6 +654,47 @@ export function EtfShareChart() {
           </div>
         )}
 
+        {/* 高位兑现风险卡：与底部信号成对，分数越高越接近资金撤离的高风险区 */}
+        {sellSignal.level !== 'insufficient' && (
+          <div className={`bottom-signal-card sell-signal-card level-${sellSignal.level}`}>
+            <div className="bottom-signal-main">
+              <div className="bottom-signal-score">
+                <span className="bottom-signal-score-num">{sellSignal.score}</span>
+                <span className="bottom-signal-score-max">/100</span>
+              </div>
+              <div className="bottom-signal-text">
+                <div className="bottom-signal-title">
+                  卖出风险：
+                  {sellSignal.level === 'strong'
+                    ? '强兑现 · 分批减仓/离场'
+                    : sellSignal.level === 'caution'
+                      ? '高位警戒 · 控制仓位'
+                      : sellSignal.level === 'watch'
+                        ? '观察区'
+                        : '暂无明显信号'}
+                </div>
+                <div className="bottom-signal-detail">
+                  现价高于成本线 <strong>{sellSignal.deviation?.toFixed(1) ?? '-'}%</strong>
+                  {' · 份额较250日高点回落 '}<strong>{sellSignal.shareDrawdown?.toFixed(1) ?? '-'}%</strong>
+                  {' · 近60日涨幅 '}<strong>{sellSignal.momentum60?.toFixed(1) ?? '-'}%</strong>
+                </div>
+              </div>
+            </div>
+            {sellBacktest.signalCount > 0 && (
+              <div className="bottom-signal-backtest">
+                <span className="bottom-signal-bt-label">历史回测（强兑现≥85）</span>
+                <span>信号 {sellBacktest.signalCount} 次</span>
+                <span>20日下跌 <strong>{sellBacktest.down20.toFixed(0)}%</strong> / 均 <strong className={sellBacktest.avg20 >= 0 ? 'up-text' : 'down-text'}>{sellBacktest.avg20 >= 0 ? '+' : ''}{sellBacktest.avg20.toFixed(1)}%</strong></span>
+                <span>60日下跌 <strong>{sellBacktest.down60.toFixed(0)}%</strong> / 均 <strong className={sellBacktest.avg60 >= 0 ? 'up-text' : 'down-text'}>{sellBacktest.avg60 >= 0 ? '+' : ''}{sellBacktest.avg60.toFixed(1)}%</strong></span>
+                <span className="bottom-signal-bt-base">同期基准 {sellBacktest.baselineDown20.toFixed(0)}%</span>
+              </div>
+            )}
+            <div className="bottom-signal-note">卖出分衡量高位资金兑现风险（高于成本线 + 份额见顶回落 + 近期涨幅），仅 ≥85 档经 2015-2026 样本外与样本内回测验证；不替代个人止盈止损纪律。仅为量化研究参考，不构成投资建议。</div>
+          </div>
+        )}
+
+        <ReplayPanel input={bottomInput} indexName={currentIndexName} />
+
       {data.dates.length === 0 ? (
         <div className="empty-state">
           {loading ? '正在加载历史份额…' : '暂无历史数据。点击「立即采集」开始记录，或通过定时任务每日自动采集。'}
@@ -919,12 +996,111 @@ export function EtfShareChart() {
               )}
             </svg>
 
-            {hoverIndex != null && (hoverItems.length > 0 || hoverIndexValue != null || hoverNet != null) && (
+            {/* MACD 副图（12,26,9）：基于当前右轴指数，纯展示，不产生买卖信号 */}
+            <div className="share-trend-head share-net-head">
+              <span className="share-trend-title">MACD（12,26,9）</span>
+              <span className="share-trend-unit macd-legend">
+                <span className="macd-legend-item"><i style={{ background: DIF_COLOR }} />DIF 快线（12日−26日均线差）</span>
+                <span className="macd-legend-item"><i style={{ background: DEA_COLOR }} />DEA 慢线（DIF 的 9 日均线）</span>
+                <span className="macd-legend-item">柱=(DIF−DEA)×2 · 红增强/绿减弱</span>
+                <span className="macd-legend-item"><i className="macd-div-dot bottom" />底背离 · <i className="macd-div-dot top" />顶背离</span>
+                <span className="macd-legend-item">{currentIndexName}</span>
+              </span>
+            </div>
+            <svg
+              className="share-net-svg"
+              viewBox={`0 0 ${W} ${MACD_H}`}
+              preserveAspectRatio="xMidYMid meet"
+              role="img"
+              aria-label={`${currentIndexName} MACD 副图，DIF 与 DEA 双线及柱状`}
+              onMouseMove={handleMove}
+              onMouseLeave={() => setHoverIndex(null)}
+            >
+              {(() => {
+                const zero = MACD_PAD.top + MACD_PLOT_H / 2;
+                const yForMacd = (v: number) => zero - (v / macdRange) * (MACD_PLOT_H / 2);
+                const linePath = (key: 'dif' | 'dea') => {
+                  const step = Math.max(1, Math.ceil(viewN / 700));
+                  const pts: string[] = [];
+                  for (let i = 0; i < viewN; i += step) {
+                    const p = viewMacd[i];
+                    if (p == null) continue;
+                    pts.push(`${pts.length ? 'L' : 'M'}${xFor(i).toFixed(1)},${yForMacd(p[key]).toFixed(1)}`);
+                  }
+                  return pts.join(' ');
+                };
+                const slot = viewN > 1 ? PLOT_W / (viewN - 1) : PLOT_W;
+                const barW = Math.max(0.4, Math.min(slot * 0.55, 12));
+                let lastIdx = -1;
+                for (let i = viewN - 1; i >= 0; i--) {
+                  if (viewMacd[i] != null) { lastIdx = i; break; }
+                }
+                const lastPoint = lastIdx >= 0 ? viewMacd[lastIdx] : null;
+                return (
+                  <>
+                    <line x1={PAD.left} x2={W - PAD.right} y1={zero} y2={zero} className="chart-axis" />
+                    <text x={PAD.left - 10} y={zero} textAnchor="end" dominantBaseline="central" className="chart-axis-label">0</text>
+                    <text x={PAD.left - 10} y={MACD_PAD.top + 4} textAnchor="end" dominantBaseline="central" className="chart-axis-label">+{macdRange.toFixed(0)}</text>
+                    <text x={PAD.left - 10} y={MACD_PAD.top + MACD_PLOT_H} textAnchor="end" dominantBaseline="central" className="chart-axis-label">-{macdRange.toFixed(0)}</text>
+                    {viewMacd.map((p, i) => {
+                      if (p == null || p.hist === 0) return null;
+                      const h = (Math.abs(p.hist) / macdRange) * (MACD_PLOT_H / 2);
+                      const y = p.hist > 0 ? zero - h : zero;
+                      return (
+                        <rect
+                          key={`macd-${i}`}
+                          x={xFor(i) - barW / 2}
+                          y={y}
+                          width={barW}
+                          height={Math.max(h, 0.6)}
+                          fill={p.hist > 0 ? NET_IN_COLOR : NET_OUT_COLOR}
+                          opacity={hoverIndex === i ? 1 : 0.7}
+                        />
+                      );
+                    })}
+                    <path d={linePath('dif')} fill="none" stroke={DIF_COLOR} strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    <path d={linePath('dea')} fill="none" stroke={DEA_COLOR} strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                    {viewDivergences.map((mark) => {
+                      const i = viewDates.indexOf(mark.date);
+                      if (i < 0) return null;
+                      const p = viewMacd[i];
+                      const y = p ? yForMacd(p.dif) : zero;
+                      const isBottom = mark.type === 'bottom';
+                      const labelY = isBottom ? Math.min(MACD_H - 6, y + 18) : Math.max(12, y - 12);
+                      return (
+                        <g key={`div-${mark.date}`}>
+                          <circle cx={xFor(i)} cy={y} r="4.5" fill={isBottom ? '#dc2626' : '#16a34a'} stroke="#fff" strokeWidth="1.5" />
+                          <text x={xFor(i)} y={labelY} textAnchor="middle" className="macd-div-label" fill={isBottom ? '#dc2626' : '#16a34a'}>
+                            {isBottom ? '底' : '顶'}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {lastPoint && lastIdx >= 0 && (
+                      <>
+                        <text x={xFor(lastIdx) + 6} y={yForMacd(lastPoint.dif) + 3} className="macd-line-label" fill={DIF_COLOR}>DIF</text>
+                        <text x={xFor(lastIdx) + 6} y={yForMacd(lastPoint.dea) + 3} className="macd-line-label" fill={DEA_COLOR}>DEA</text>
+                      </>
+                    )}
+                    {hoverIndex != null && viewMacd[hoverIndex] != null && (
+                      <line x1={xFor(hoverIndex)} x2={xFor(hoverIndex)} y1={MACD_PAD.top} y2={MACD_PAD.top + MACD_PLOT_H} className="chart-crosshair" />
+                    )}
+                  </>
+                );
+              })()}
+            </svg>
+
+            {hoverIndex != null && (hoverItems.length > 0 || hoverIndexValue != null || hoverNet != null || viewMacd[hoverIndex] != null) && (
               <div
                 className="share-tooltip"
                 style={{ left: `clamp(8px, ${((xFor(hoverIndex) / W) * 100).toFixed(2)}%, calc(100% - 258px))` }}
               >
                 <div className="share-tooltip-date">{viewDates[hoverIndex]}</div>
+                {viewMacd[hoverIndex] != null && (
+                  <div className="share-tooltip-macd">
+                    DIF {viewMacd[hoverIndex]!.dif.toFixed(2)} · DEA {viewMacd[hoverIndex]!.dea.toFixed(2)} · 柱 {viewMacd[hoverIndex]!.hist.toFixed(2)}
+                  </div>
+                )}
                 {hoverNet != null && (
                   <div className={`share-tooltip-net${hoverNet >= 0 ? ' is-in' : ' is-out'}`}>
                     当日净申购 {hoverNet >= 0 ? '+' : ''}{hoverNet.toFixed(2)} 亿份

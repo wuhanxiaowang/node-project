@@ -150,6 +150,33 @@ function levelOf(score: number, hasData: boolean): SignalLevel {
   return 'neutral';
 }
 
+/** 每日分数（供分数日历使用） */
+export interface DailyScore {
+  date: string;
+  score: number;
+  level: SignalLevel;
+  close: number | null;
+}
+
+/**
+ * 一次性计算全部交易日的分数（供日历使用）。
+ * 每个 t 只用截至 t 的数据，与「回放」同一套口径，避免逐日重复切片。
+ */
+export function computeDailyScores(input: BottomSignalInput): DailyScore[] {
+  const { dates, share, close } = input;
+  const out: DailyScore[] = [];
+  for (let t = 0; t < dates.length; t++) {
+    if (t < 29 || close[t] == null || share[t] == null) {
+      out.push({ date: dates[t], score: 0, level: 'insufficient', close: close[t] });
+      continue;
+    }
+    const f = featuresAt(input, t);
+    const score = scoreOf(f);
+    out.push({ date: dates[t], score, level: levelOf(score, true), close: close[t] });
+  }
+  return out;
+}
+
 /** 升到 85 分还差什么：先保证背离≥11 天，再按 0.85 = (div/12)*(dev/15) 反推需跌破成本线的幅度 */
 function gapToStrong(f: Features, score: number, costLine: number | null): StrongGap | null {
   if (score >= DEFAULT_THRESHOLD) return null;

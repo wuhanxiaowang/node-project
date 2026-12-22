@@ -192,7 +192,7 @@ export async function getEtfShareHistory(
 }
 
 /** 行业主题看板专用入口，只返回 6 只行业 ETF 的份额序列 */
-export function getSectorShareHistory(days = 3000): Promise<EtfShareHistory> {
+export function getSectorShareHistory(days = 4500): Promise<EtfShareHistory> {
   return getEtfShareHistory(days, 'sector');
 }
 

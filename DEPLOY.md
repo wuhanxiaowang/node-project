@@ -279,7 +279,7 @@ alter table public.etf_share enable row level security;
 
 #### 建议同时创建 RPC 查询函数（一次请求取完整历史）
 
-Supabase 的 REST 接口单次最多返回 1000 行，而完整历史已超过 3000 行。为了把首次加载从多次分页查询降到 **一次请求**，在同一个 SQL Editor 继续执行：
+Supabase 的 REST 接口单次最多返回 1000 行，而完整历史已超过 3 万行。为了把首次加载从多次分页查询降到 **一次请求**，在同一个 SQL Editor 继续执行：
 
 ```sql
 create or replace function public.get_etf_share_history(since_date text)
@@ -397,9 +397,19 @@ node --env-file=.env.local scripts/backfill-etf-share-szse.mjs 2020-01-01 2026-1
 
 回补会按 `(code, trade_date)` upsert，与每日采集的数据自动去重覆盖，可安全重复执行。深市 T 日数据以 T+1 早间版本为准，重复回补可修正当日初始值。
 
+**回补 2015–2019 年更早历史**：`backfill-etf-share.mjs` 已支持 `--start` / `--end` 指定闭区间（不加则用原来的「近 N 天」）：
+
+```bash
+node --env-file=.env.local scripts/backfill-etf-share.mjs --start 2015-01-01 --end 2019-12-31
+node --env-file=.env.local scripts/backfill-etf-share.mjs --start 2015-01-01 --end 2019-12-31 --sector
+node --env-file=.env.local scripts/backfill-etf-share-szse.mjs 2015-01-01 2019-12-31
+```
+
+当前各数据源的最早日期：上交所宽基 510050/510300/510310/510500 自 2015-01-05 起完整；512100 自 2016-11-04（上市日）；深交所「基金规模」报表最早到 2016-12-23，故 159915 的 2015–2016 年份额无源可补；159977 自 2019-09-26（上市日）；行业 ETF 按各自上市日。价格侧（`src/lib/index-history/index.ts` 与 `src/lib/etf-price/index.ts` 的 `BEG`）已放开到 2015-01-01，新浪日 K 沪深主要指数覆盖 2015-01-05 至今，前端 `HISTORY_DAYS = 4500` 覆盖全区间。
+
 ### 行业主题看板（/sector-share）
 
-菜单「行业主题」对应 `/sector-share`，每个方向只选一只 ETF：半导体 512480、白酒 512690、军工 512660、通信 515880、医疗 512170、光伏 515790。份额与宽基共用 `etf_share` 表，但按 `scope=sector` 隔离读取（见 `/api/etf-share/history?days=3000&scope=sector`）；价格走新浪 ETF 日 K，快照落在 `data/etf-price-{code}.json`（不入库）。
+菜单「行业主题」对应 `/sector-share`，每个方向只选一只 ETF：半导体 512480、白酒 512690、军工 512660、通信 515880、医疗 512170、光伏 515790。份额与宽基共用 `etf_share` 表，但按 `scope=sector` 隔离读取（见 `/api/etf-share/history?days=4500&scope=sector`）；价格走新浪 ETF 日 K，快照落在 `data/etf-price-{code}.json`（不入库）。
 
 - 每日 16:05 的定时任务同时采集宽基与行业份额：宽基走东财，行业走上交所官方接口，避免东财偶发不可达导致行业数据停更。
 - 行业 ETF 存在份额折算（价格腰斩、份额同步放大），页面在画图与算信号前会按 `src/lib/sector-share/normalize.ts` 复权，避免把折算日误判成强底部信号。

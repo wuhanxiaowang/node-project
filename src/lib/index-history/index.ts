@@ -42,7 +42,7 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const FRESH_MS = 6 * 60 * 60 * 1000;
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
 const DATALEN = 4000;
-const BEG = '2020-01-01';
+const BEG = '2015-01-01';
 
 /** 每个指数独立的并发合并器 */
 const inflightByKey = new Map<string, Promise<IndexHistory>>();

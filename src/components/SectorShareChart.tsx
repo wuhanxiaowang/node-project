@@ -16,7 +16,7 @@ import {
 } from '@/lib/etf-share/bottom-signal';
 import { normalizeSectorSeries } from '@/lib/sector-share/normalize';
 
-const HISTORY_DAYS = 3000;
+const HISTORY_DAYS = 4500;
 const W = 920;
 const H = 420;
 const PAD = { left: 64, right: 64, top: 26, bottom: 52 };

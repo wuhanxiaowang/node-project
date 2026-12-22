@@ -7,18 +7,25 @@
  *
  * 用法：
  *   node --env-file=.env.local scripts/backfill-etf-share.mjs [天数]
+ *   node --env-file=.env.local scripts/backfill-etf-share.mjs --start 2015-01-01 --end 2019-12-31 [--sector]
  * 例：回补近 3 个月（约 90 个自然日）
  *   node --env-file=.env.local scripts/backfill-etf-share.mjs 90
  * 例：从 2020-01-01 至今（约 2542 个自然日）
  *   node --env-file=.env.local scripts/backfill-etf-share.mjs 2542
- * 例：回补行业主题 6 只（--sector 参数）
- *   node --env-file=.env.local scripts/backfill-etf-share.mjs 2542 --sector
+ * 例：回补 2015-2019 年区间，含行业主题 6 只
+ *   node --env-file=.env.local scripts/backfill-etf-share.mjs --start 2015-01-01 --end 2019-12-31 --sector
  */
 import { createClient } from '@supabase/supabase-js';
 
 const IS_SECTOR = process.argv.includes('--sector');
+const argValue = (flag) => {
+  const index = process.argv.indexOf(flag);
+  return index >= 0 ? process.argv[index + 1] : undefined;
+};
+const START_DATE = argValue('--start');
+const END_DATE = argValue('--end');
 const DAYS = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 90);
-if (!Number.isFinite(DAYS) || DAYS <= 0) {
+if (!START_DATE && (!Number.isFinite(DAYS) || DAYS <= 0)) {
   console.error('天数参数无效，应为正整数，如 90');
   process.exit(1);
 }
@@ -74,6 +81,21 @@ function recentDates(days) {
   return list;
 }
 
+/** 取 [start, end] 闭区间内的工作日列表（YYYY-MM-DD），跳过周末 */
+function dateRange(start, end) {
+  const [sy, sm, sd] = start.split('-').map(Number);
+  const [ey, em, ed] = end.split('-').map(Number);
+  const last = Date.UTC(ey, em - 1, ed);
+  const list = [];
+  for (let ts = Date.UTC(sy, sm - 1, sd); ts <= last; ts += 86400000) {
+    const d = new Date(ts);
+    const day = d.getUTCDay();
+    if (day === 0 || day === 6) continue;
+    list.push(d.toISOString().slice(0, 10));
+  }
+  return list;
+}
+
 /** 查询上交所某交易日的 ETF 份额，返回 code -> 份额（亿份） */
 async function fetchSseShares(date) {
   const params = new URLSearchParams({
@@ -122,9 +144,9 @@ async function fetchSseSharesWithRetry(date) {
   throw lastError;
 }
 
-const dates = recentDates(DAYS);
+const dates = START_DATE && END_DATE ? dateRange(START_DATE, END_DATE) : recentDates(DAYS);
 console.log(
-  `准备回补 ${dates.length} 个交易日（近 ${DAYS} 天），${IS_SECTOR ? '行业主题' : '宽基'} ${SSE_ETFS.length} 只 ETF，并发 ${CONCURRENCY}`,
+  `准备回补 ${dates.length} 个交易日（${START_DATE && END_DATE ? `${START_DATE} ~ ${END_DATE}` : `近 ${DAYS} 天`}），${IS_SECTOR ? '行业主题' : '宽基'} ${SSE_ETFS.length} 只 ETF，并发 ${CONCURRENCY}`,
 );
 
 let totalRecords = 0;

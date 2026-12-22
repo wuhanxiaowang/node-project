@@ -36,6 +36,7 @@ const AIHOT_PREFIXES = [
   '/feedback',
   '/assets',
   '/api/site',
+  '/api/img-proxy',
   '/og',
   '/icon.png',
   '/apple-icon.png',

@@ -65,3 +65,69 @@ $$;
 
 -- 验证：应返回记录，无报错
 select * from public.get_etf_share_history('2024-09-24') limit 5;
+
+-- ============================================
+-- 菜谱模块：recipes / categories / meal_plans
+-- 服务端 Secret key 绕过 RLS，不建策略即可读写
+-- meal_plans.recipe_id 外键级联：删菜谱时同步清掉关联餐单，
+-- 也让 supabase-js 的嵌套查询（recipe:recipes(...)）可用
+-- ============================================
+
+create table if not exists public.recipes (
+  id          bigint      generated always as identity primary key,
+  title       text        not null,
+  description text,
+  ingredients jsonb       not null default '[]'::jsonb,
+  steps       jsonb       not null default '[]'::jsonb,
+  image_path  text,
+  prep_time   int                  default 0,
+  cook_time   int                  default 0,
+  servings    int                  default 1,
+  difficulty  text                 default 'medium' check (difficulty in ('easy', 'medium', 'hard')),
+  category    text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+create index if not exists idx_recipes_category on public.recipes (category);
+create index if not exists idx_recipes_created_at on public.recipes (created_at desc);
+
+create table if not exists public.categories (
+  id         bigint      generated always as identity primary key,
+  name       text        not null unique,
+  sort_order int                  default 0,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.meal_plans (
+  id         bigint      generated always as identity primary key,
+  plan_date  date        not null,
+  meal_type  text        not null check (meal_type in ('breakfast', 'lunch', 'dinner')),
+  recipe_id  bigint      not null references public.recipes (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_meal_plans_date on public.meal_plans (plan_date);
+
+alter table public.recipes enable row level security;
+alter table public.categories enable row level security;
+alter table public.meal_plans enable row level security;
+
+-- 验证：应返回空表结构，无报错
+select id, title, category from public.recipes limit 1;
+
+-- 菜谱分类默认数据（幂等：已存在的同名分类不会被覆盖，可放心重复执行）
+insert into public.categories (name, sort_order) values
+  ('家常菜', 1),
+  ('快手菜', 2),
+  ('早餐', 3),
+  ('汤羹', 4),
+  ('主食', 5),
+  ('凉菜', 6),
+  ('川菜', 7),
+  ('粤菜', 8),
+  ('海鲜', 9),
+  ('素食', 10),
+  ('甜品烘焙', 11),
+  ('饮品', 12)
+on conflict (name) do nothing;

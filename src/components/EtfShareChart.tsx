@@ -28,8 +28,8 @@ const COLORS = ['#dc2626', '#b45309', '#d97706', '#16a34a', '#0891b2', '#7c3aed'
 const INDEX_COLOR = '#1d4ed8';
 /** 默认只显示创业板ETF易方达，其余曲线初始隐藏（用户可自行切换） */
 const DEFAULT_VISIBLE_CODE = '159915';
-/** 覆盖 2015 年至今的历史份额 */
-const HISTORY_DAYS = 4500;
+/** 覆盖 2010 年至今的历史份额（按自然日计，6000+ 天） */
+const HISTORY_DAYS = 6200;
 /** 折线绘制时最多取 240 个点：鼠标悬停仍读取完整序列，不影响数值精度 */
 const MAX_PLOT_POINTS = 240;
 
@@ -689,7 +689,7 @@ export function EtfShareChart() {
                 <span className="bottom-signal-bt-base">同期基准 {sellBacktest.baselineDown20.toFixed(0)}%</span>
               </div>
             )}
-            <div className="bottom-signal-note">卖出分衡量高位资金兑现风险（高于成本线 + 份额见顶回落 + 近期涨幅），仅 ≥85 档经 2015-2026 样本外与样本内回测验证；不替代个人止盈止损纪律。仅为量化研究参考，不构成投资建议。</div>
+            <div className="bottom-signal-note">卖出分衡量高位资金兑现风险（高于成本线 + 份额见顶回落 + 近期涨幅），仅 ≥85 档经 2012-2026 样本外与样本内回测验证；不替代个人止盈止损纪律。仅为量化研究参考，不构成投资建议。</div>
           </div>
         )}
 

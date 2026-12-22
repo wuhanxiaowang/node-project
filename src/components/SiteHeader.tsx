@@ -8,9 +8,12 @@ const links = [
   { href: '/finance', label: '大金融' },
   { href: '/etf-share', label: '份额追踪' },
   { href: '/sector-share', label: '行业主题' },
+  { href: '/style-rotation', label: '风格轮动' },
   { href: '/aihot', label: 'AI 榜单' },
   { href: '/news', label: '新闻' },
   { href: '/tasks', label: '定时任务' },
+  { href: '/recipes', label: '菜谱' },
+  { href: '/meal-plan', label: '餐饮规划' },
 ];
 
 export function SiteHeader() {

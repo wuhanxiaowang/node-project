@@ -1,0 +1,154 @@
+import { getSupabase } from '@/lib/supabase';
+
+const TABLE = 'recipes';
+
+export interface RecipeIngredient {
+  name: string;
+  amount: string | number;
+  unit: string;
+}
+
+export interface RecipeStep {
+  order: number;
+  content: string;
+  imagePath?: string | null;
+}
+
+export interface Recipe {
+  id: number;
+  title: string;
+  description: string | null;
+  ingredients: RecipeIngredient[];
+  steps: RecipeStep[];
+  imagePath: string | null;
+  prepTime: number | null;
+  cookTime: number | null;
+  servings: number | null;
+  difficulty: string | null;
+  category: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface RecipeRow {
+  id: number;
+  title: string;
+  description: string | null;
+  ingredients: unknown;
+  steps: unknown;
+  image_path: string | null;
+  prep_time: number | null;
+  cook_time: number | null;
+  servings: number | null;
+  difficulty: string | null;
+  category: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function fromRow(row: RecipeRow): Recipe {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    ingredients: Array.isArray(row.ingredients) ? (row.ingredients as RecipeIngredient[]) : [],
+    steps: Array.isArray(row.steps) ? (row.steps as RecipeStep[]) : [],
+    imagePath: row.image_path,
+    prepTime: row.prep_time,
+    cookTime: row.cook_time,
+    servings: row.servings,
+    difficulty: row.difficulty,
+    category: row.category,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export interface RecipeInput {
+  title: string;
+  description?: string | null;
+  ingredients: RecipeIngredient[];
+  steps: RecipeStep[];
+  imagePath?: string | null;
+  prepTime?: number;
+  cookTime?: number;
+  servings?: number;
+  difficulty?: string;
+  category?: string | null;
+}
+
+function toRow(input: RecipeInput) {
+  return {
+    title: input.title,
+    description: input.description ?? null,
+    ingredients: input.ingredients,
+    steps: input.steps,
+    image_path: input.imagePath ?? null,
+    prep_time: input.prepTime ?? 0,
+    cook_time: input.cookTime ?? 0,
+    servings: input.servings ?? 1,
+    difficulty: input.difficulty ?? 'medium',
+    category: input.category ?? null,
+  };
+}
+
+export interface ListRecipesOptions {
+  search?: string;
+  category?: string;
+  page?: number;
+  limit?: number;
+}
+
+export async function listRecipes(options: ListRecipesOptions = {}): Promise<Recipe[]> {
+  const search = options.search ?? '';
+  const category = options.category ?? '';
+  const page = options.page && options.page > 0 ? options.page : 1;
+  const limit = options.limit && options.limit > 0 ? options.limit : 12;
+
+  let query = getSupabase().from(TABLE).select('*');
+  if (search) query = query.ilike('title', `%${search}%`);
+  if (category) query = query.eq('category', category);
+
+  const from = (page - 1) * limit;
+  const { data, error } = await query
+    .order('created_at', { ascending: false })
+    .range(from, from + limit - 1);
+  if (error) {
+    console.error('查询菜谱失败：', error.message);
+    return [];
+  }
+  return ((data ?? []) as RecipeRow[]).map(fromRow);
+}
+
+export async function getRecipeById(id: number): Promise<Recipe | null> {
+  const { data, error } = await getSupabase().from(TABLE).select('*').eq('id', id).maybeSingle();
+  if (error) {
+    console.error('查询菜谱失败：', error.message);
+    return null;
+  }
+  return data ? fromRow(data as RecipeRow) : null;
+}
+
+export async function createRecipe(input: RecipeInput): Promise<number> {
+  const { data, error } = await getSupabase()
+    .from(TABLE)
+    .insert(toRow(input))
+    .select('id')
+    .single();
+  if (error) throw new Error(`创建菜谱失败：${error.message}`);
+  return (data as { id: number }).id;
+}
+
+export async function updateRecipe(id: number, input: RecipeInput): Promise<void> {
+  // updated_at 由应用层维护（替代 MySQL 的 onUpdateNow）
+  const { error } = await getSupabase()
+    .from(TABLE)
+    .update({ ...toRow(input), updated_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) throw new Error(`更新菜谱失败：${error.message}`);
+}
+
+export async function deleteRecipe(id: number): Promise<void> {
+  const { error } = await getSupabase().from(TABLE).delete().eq('id', id);
+  if (error) throw new Error(`删除菜谱失败：${error.message}`);
+}

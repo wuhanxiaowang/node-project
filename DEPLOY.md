@@ -405,7 +405,13 @@ node --env-file=.env.local scripts/backfill-etf-share.mjs --start 2015-01-01 --e
 node --env-file=.env.local scripts/backfill-etf-share-szse.mjs 2015-01-01 2019-12-31
 ```
 
-当前各数据源的最早日期：上交所宽基 510050/510300/510310/510500 自 2015-01-05 起完整；512100 自 2016-11-04（上市日）；深交所「基金规模」报表最早到 2016-12-23，故 159915 的 2015–2016 年份额无源可补；159977 自 2019-09-26（上市日）；行业 ETF 按各自上市日。价格侧（`src/lib/index-history/index.ts` 与 `src/lib/etf-price/index.ts` 的 `BEG`）已放开到 2015-01-01，新浪日 K 沪深主要指数覆盖 2015-01-05 至今，前端 `HISTORY_DAYS = 4500` 覆盖全区间。
+当前各数据源的最早日期：上交所历史份额日报实测最早到 **2012-01-04**（2010–2011 返回 0 行，无公开日频份额源）；已回补 2012-01-04 ~ 2014-12-31，各 ETF 起点为 510050 2012-01-04、510300 2012-05-28、510310 2013-03-25、510500 2013-03-15、512100 2016-11-04（上市日）；深交所「基金规模」报表最早到 2016-12-23，故 159915 的 2011–2016 年份额无源可补；159977 自 2019-09-26（上市日）；行业 ETF 按各自上市日。价格侧（`src/lib/index-history/index.ts` 与 `src/lib/etf-price/index.ts` 的 `BEG`）已放开到 2010-01-01、`DATALEN = 5000`，新浪日 K 沪深主要指数覆盖 2010 年至今；宽基页 `HISTORY_DAYS = 6200`（自然日）覆盖 2012 年至今全部份额。
+
+如需重现 2012–2014 沪市份额回补：
+
+```bash
+node --env-file=.env.local scripts/backfill-etf-share.mjs --start 2012-01-01 --end 2014-12-31
+```
 
 ### 行业主题看板（/sector-share）
 
@@ -413,6 +419,10 @@ node --env-file=.env.local scripts/backfill-etf-share-szse.mjs 2015-01-01 2019-1
 
 - 每日 16:05 的定时任务同时采集宽基与行业份额：宽基走东财，行业走上交所官方接口，避免东财偶发不可达导致行业数据停更。
 - 行业 ETF 存在份额折算（价格腰斩、份额同步放大），页面在画图与算信号前会按 `src/lib/sector-share/normalize.ts` 复权，避免把折算日误判成强底部信号。
+
+### 风格轮动（/style-rotation）
+
+菜单「风格轮动」对应 `/style-rotation`，跟踪「创业板指 ÷ 中证红利」比值温度计，并提供 2010-06-01（创业板指发布首日）至今的历史回溯。数据走东财 `push2his`（`0.399006` / `1.000922`，因为新浪中证红利日线只到 2019-01），本地快照 `data/style-ratio-snapshot-v2.json`，服务启动预热；接口 `/api/style-ratio`。页面并列展示原站固定阈值 0.30 / 0.70 与滚动 250 日 10% / 90% 分位，并给出 20 / 60 日相对超额回测。
 - 底部信号卡会同时显示该行业的历史回测；若回测未跑赢基准或样本不足，会明确提示“信号仅供参考，不建议据此加仓”。
 
 注意：
@@ -437,6 +447,28 @@ node --env-file=.env.local scripts/backfill-etf-share-szse.mjs 2015-01-01 2019-1
 > 如果以后部署多个服务实例，需要把定时器换成外部 cron 或独立 Worker，并加数据库锁避免重复采集。
 
 菜单「定时任务」对应页面 `/tasks`，数据来自 `GET /api/scheduler/status`，简洁展示每个任务的执行周期和最近一次采集是否成功。该状态保存在服务进程内存中，重启服务后状态会重置，但数据库数据不会丢失。
+
+---
+
+## 7.x 菜谱模块与图片存储（Supabase Storage）
+
+菜单「菜谱 /recipes」「餐饮规划 /meal-plan」来自 food-web 迁移：菜谱分类/食材/步骤存 Supabase 表 `recipes`、`categories`、`meal_plans`（建表与默认分类见 `supabase-setup.sql` 末尾，幂等可重复执行）。
+
+图片存在 **Supabase Storage 公开 bucket `recipe-images`**（不在本地 `data/uploads`，部署/重建不会丢）：
+
+- bucket 需提前建好（Dashboard → Storage → New bucket，Public 打开；或脚本 `scripts/migrate-uploads.mjs` 会自动确保存在）
+- 环境变量：`SUPABASE_STORAGE_BUCKET=recipe-images`（不配则默认 `recipe-images`）
+- 上传接口 `POST /api/upload` 直接返回 Storage 公开 URL，写入 `recipes.image_path` / `steps[].imagePath`；删除/换图时 `src/lib/upload` 会解析 URL 并删除 bucket 内对象
+- 上传前在前端压缩（`src/lib/image-compress.ts`）：长边缩到 ≤1600px、转 WebP 质量 0.82，手机原图几 MB 通常压到 100~300KB；GIF 保留原图，压缩失败自动回退原文件
+- 旧的 `/api/uploads/<file>` 本地图片仍兼容：路由会先找 `data/uploads/`，找不到则 302 到 Storage 同名对象
+- 从旧本地存储迁移：把 `data/uploads/` 拷回项目根目录后执行（先加 `--dry-run` 预览）：
+
+```bash
+node --env-file=.env.local scripts/migrate-uploads.mjs --dry-run
+node --env-file=.env.local scripts/migrate-uploads.mjs
+```
+
+- 免费额度（Free 计划）：1 GB 存储、每月 5 GB 出站 + 5 GB CDN 缓存出站、单文件最大 50 MB；图片多或要绑自定义域名时可换 Cloudflare R2（10 GB 存储、出站免费），只需改 `src/lib/upload/index.ts`。
 
 ---
 

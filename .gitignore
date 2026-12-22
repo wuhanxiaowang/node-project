@@ -11,6 +11,7 @@
 # misc
 .DS_Store
 *.pem
+.idea/
 
 # debug
 npm-debug.log*
@@ -39,7 +40,12 @@ yarn-error.log*
 /data/index-history*.json.*.tmp
 /data/etf-price-*.json
 /data/etf-price-*.json.*.tmp
+/data/style-ratio-snapshot*.json
+/data/style-ratio-snapshot*.json.*.tmp
 /data/*.log
+
+# 菜谱图片本地暂存（后续迁到对象存储）
+/data/uploads/
 
 # generated analysis reports
 *-analysis-*.html

@@ -14,4 +14,6 @@ export async function register() {
   void warmupIndexHistory();
   const { warmupEtfPriceHistory } = await import('@/lib/etf-price');
   void warmupEtfPriceHistory();
+  const { warmupStyleRatio } = await import('@/lib/style-ratio');
+  void warmupStyleRatio();
 }

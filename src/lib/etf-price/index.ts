@@ -37,8 +37,8 @@ interface Snapshot extends EtfPriceHistory {
 const DATA_DIR = path.join(process.cwd(), 'data');
 const FRESH_MS = 6 * 60 * 60 * 1000;
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
-const DATALEN = 4000;
-const BEG = '2015-01-01';
+const DATALEN = 5000;
+const BEG = '2010-01-01';
 
 const inflightByCode = new Map<string, Promise<EtfPriceHistory>>();
 

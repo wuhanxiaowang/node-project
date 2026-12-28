@@ -3010,6 +3010,73 @@ body:has(.embed-page) .site-footer {
   background: rgba(184, 134, 11, 0.4);
 }
 
+.recipe-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.recipe-pagination-info {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.recipe-pagination-info strong {
+  color: var(--foreground);
+  font-weight: 600;
+}
+
+.recipe-pagination-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.recipe-pagination-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.recipe-pagination-btn:hover:not(:disabled):not(.active) {
+  background: var(--surface-hover);
+  border-color: var(--primary-light);
+}
+
+.recipe-pagination-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.recipe-pagination-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.recipe-pagination-ellipsis {
+  min-width: 24px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .glass {
   background: rgba(255, 255, 255, 0.7);
   backdrop-filter: blur(16px);

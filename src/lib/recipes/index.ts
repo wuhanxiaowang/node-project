@@ -99,18 +99,29 @@ export interface ListRecipesOptions {
   limit?: number;
 }
 
-export async function listRecipes(options: ListRecipesOptions = {}): Promise<Recipe[]> {
+export interface PaginatedRecipes {
+  items: Recipe[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+function buildRecipeQuery(options: ListRecipesOptions) {
   const search = options.search ?? '';
   const category = options.category ?? '';
-  const page = options.page && options.page > 0 ? options.page : 1;
-  const limit = options.limit && options.limit > 0 ? options.limit : 12;
-
-  let query = getSupabase().from(TABLE).select('*');
+  let query = getSupabase().from(TABLE).select('*', { count: 'exact' });
   if (search) query = query.ilike('title', `%${search}%`);
   if (category) query = query.eq('category', category);
+  return query;
+}
 
+export async function listRecipes(options: ListRecipesOptions = {}): Promise<Recipe[]> {
+  const page = options.page && options.page > 0 ? Math.floor(options.page) : 1;
+  const limit = options.limit && options.limit > 0 ? Math.floor(options.limit) : 12;
   const from = (page - 1) * limit;
-  const { data, error } = await query
+
+  const { data, error } = await buildRecipeQuery(options)
     .order('created_at', { ascending: false })
     .range(from, from + limit - 1);
   if (error) {
@@ -118,6 +129,29 @@ export async function listRecipes(options: ListRecipesOptions = {}): Promise<Rec
     return [];
   }
   return ((data ?? []) as RecipeRow[]).map(fromRow);
+}
+
+/** 带总数的分页查询，供菜谱列表页使用 */
+export async function listRecipesPaged(options: ListRecipesOptions = {}): Promise<PaginatedRecipes> {
+  const page = options.page && options.page > 0 ? Math.floor(options.page) : 1;
+  const limit = options.limit && options.limit > 0 ? Math.floor(options.limit) : 12;
+  const from = (page - 1) * limit;
+
+  const { data, error, count } = await buildRecipeQuery(options)
+    .order('created_at', { ascending: false })
+    .range(from, from + limit - 1);
+  if (error) {
+    console.error('查询菜谱失败：', error.message);
+    return { items: [], total: 0, page, limit, totalPages: 0 };
+  }
+  const total = count ?? 0;
+  return {
+    items: ((data ?? []) as RecipeRow[]).map(fromRow),
+    total,
+    page,
+    limit,
+    totalPages: Math.ceil(total / limit),
+  };
 }
 
 export async function getRecipeById(id: number): Promise<Recipe | null> {

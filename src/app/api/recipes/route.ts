@@ -1,17 +1,20 @@
 import { NextResponse } from 'next/server';
-import { createRecipe, listRecipes } from '@/lib/recipes';
+import { createRecipe, listRecipes, listRecipesPaged } from '@/lib/recipes';
 
 export const runtime = 'nodejs';
 
 export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams;
-    const data = await listRecipes({
+    const options = {
       search: params.get('search') || '',
       category: params.get('category') || '',
       page: Number.parseInt(params.get('page') ?? '1', 10) || 1,
       limit: Number.parseInt(params.get('limit') ?? '12', 10) || 12,
-    });
+    };
+    // paged=1 返回 { items, total, page, limit, totalPages }；默认保持数组返回，兼容餐饮规划页
+    const data =
+      params.get('paged') === '1' ? await listRecipesPaged(options) : await listRecipes(options);
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('GET /api/recipes error:', error);

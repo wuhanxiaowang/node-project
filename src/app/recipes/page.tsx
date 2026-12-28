@@ -1,8 +1,8 @@
 'use client';
 
-import { Plus, Search, Settings2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Search, Settings2, X } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import CategoryManager from '@/components/CategoryManager';
 import RecipeCard from '@/components/RecipeCard';
 import Select from '@/components/ui/Select';
@@ -19,6 +19,8 @@ interface Recipe {
   category: string | null;
 }
 
+const PAGE_SIZE = 12;
+
 export default function RecipesPage() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [loading, setLoading] = useState(true);
@@ -27,6 +29,22 @@ export default function RecipesPage() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [categoryOptions, setCategoryOptions] = useState<{ label: string; value: string }[]>([]);
   const [managerOpen, setManagerOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const pageNumbers = useMemo(() => {
+    const items: (number | 'ellipsis')[] = [];
+    for (let i = 1; i <= totalPages; i++) {
+      if (i === 1 || i === totalPages || (i >= page - 1 && i <= page + 1)) {
+        items.push(i);
+      } else if (items[items.length - 1] !== 'ellipsis') {
+        items.push('ellipsis');
+      }
+    }
+    return items;
+  }, [page, totalPages]);
 
   const loadCategories = useCallback(() => {
     fetch('/api/categories', { cache: 'no-store' })
@@ -55,22 +73,41 @@ export default function RecipesPage() {
   const fetchRecipes = useCallback(async () => {
     setLoading(true);
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({
+        paged: '1',
+        page: String(page),
+        limit: String(PAGE_SIZE),
+      });
       if (debouncedSearch) params.set('search', debouncedSearch);
       if (category) params.set('category', category);
       const res = await fetch(`/api/recipes?${params.toString()}`);
       const data = await res.json();
-      setRecipes(data);
+      if (Array.isArray(data)) {
+        setRecipes(data);
+        setTotal(data.length);
+      } else {
+        setRecipes(data.items ?? []);
+        setTotal(data.total ?? 0);
+        const pages = Math.max(1, Math.ceil((data.total ?? 0) / PAGE_SIZE));
+        if (page > pages) setPage(pages);
+      }
     } catch (err) {
       console.error('Failed to fetch recipes:', err);
     } finally {
       setLoading(false);
     }
-  }, [debouncedSearch, category]);
+  }, [debouncedSearch, category, page]);
 
   useEffect(() => {
     fetchRecipes();
   }, [fetchRecipes]);
+
+  const goTo = (next: number) => {
+    const target = Math.min(Math.max(1, next), totalPages);
+    if (target === page) return;
+    setPage(target);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div className="recipe-scope max-w-7xl mx-auto px-6 py-10">
@@ -105,18 +142,30 @@ export default function RecipesPage() {
             type="text"
             placeholder="搜索菜谱..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-surface border border-border text-foreground placeholder:text-muted/50 focus:outline-none focus:border-primary/40 transition-colors text-sm"
           />
           {search && (
-            <button onClick={() => setSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2">
+            <button
+              onClick={() => {
+                setSearch('');
+                setPage(1);
+              }}
+              className="absolute right-3 top-1/2 -translate-y-1/2"
+            >
               <X className="w-4 h-4 text-muted hover:text-foreground" />
             </button>
           )}
         </div>
         <Select
           value={category}
-          onChange={setCategory}
+          onChange={(v) => {
+            setCategory(v);
+            setPage(1);
+          }}
           options={categoryOptions}
           className="min-w-[160px]"
         />
@@ -152,10 +201,59 @@ export default function RecipesPage() {
           </p>
         </div>
       )}
+
+      {!loading && total > 0 && (
+        <div className="recipe-pagination">
+          <span className="recipe-pagination-info">
+            共 <strong>{total}</strong> 道菜谱 · 第 {page} / {totalPages} 页
+          </span>
+          <div className="recipe-pagination-controls">
+            <button
+              type="button"
+              className="recipe-pagination-btn"
+              onClick={() => goTo(page - 1)}
+              disabled={page <= 1}
+              aria-label="上一页"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            {pageNumbers.map((p, i) =>
+              p === 'ellipsis' ? (
+                <span key={`e-${i}`} className="recipe-pagination-ellipsis">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  type="button"
+                  className={`recipe-pagination-btn${p === page ? ' active' : ''}`}
+                  onClick={() => goTo(p)}
+                  aria-current={p === page ? 'page' : undefined}
+                >
+                  {p}
+                </button>
+              ),
+            )}
+            <button
+              type="button"
+              className="recipe-pagination-btn"
+              onClick={() => goTo(page + 1)}
+              disabled={page >= totalPages}
+              aria-label="下一页"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {managerOpen && (
         <CategoryManager
           onClose={() => setManagerOpen(false)}
-          onChanged={loadCategories}
+          onChanged={() => {
+            loadCategories();
+            setPage(1);
+          }}
         />
       )}
     </div>

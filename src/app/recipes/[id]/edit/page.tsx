@@ -22,6 +22,7 @@ export default async function EditRecipePage({
     servings: recipe.servings,
     difficulty: recipe.difficulty,
     category: recipe.category,
+    sortOrder: recipe.sortOrder,
     ingredients: recipe.ingredients,
     steps: recipe.steps,
   };

@@ -31,7 +31,7 @@ const recipeSchema = z.object({
   prepTime: z.number().min(0),
   cookTime: z.number().min(0),
   servings: z.number().min(1),
-  sortOrder: z.coerce.number().int('排序分值需为整数'),
+  sortOrder: z.number().int('排序分值需为整数'),
   // 食材与步骤均非必填，空行在提交时自动过滤
   ingredients: z.array(ingredientSchema),
   steps: z.array(stepSchema),
@@ -311,7 +311,17 @@ export default function RecipeForm({ initialData }: { initialData?: any }) {
             </div>
             <div>
               <label className="block text-sm font-medium mb-1.5">排序分值</label>
-              <input type="number" step={1} {...register('sortOrder')} className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-foreground focus:outline-none focus:border-primary/40 transition-colors" />
+              <input
+                type="number"
+                step={1}
+                {...register('sortOrder', {
+                  setValueAs: (v) =>
+                    v === '' || v === null || v === undefined || Number.isNaN(Number(v))
+                      ? 0
+                      : Number(v),
+                })}
+                className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-foreground focus:outline-none focus:border-primary/40 transition-colors"
+              />
               <p className="text-[11px] text-muted mt-1">分值越大越靠前，默认 0</p>
               {errors.sortOrder && <p className="text-red-400 text-xs mt-1">{errors.sortOrder.message}</p>}
             </div>

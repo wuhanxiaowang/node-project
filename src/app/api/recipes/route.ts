@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createRecipe, listRecipes, listRecipesPaged } from '@/lib/recipes';
+import { createRecipe, listRecipes, listRecipesPaged, parseSortOrder } from '@/lib/recipes';
 
 export const runtime = 'nodejs';
 
@@ -36,6 +36,7 @@ export async function POST(request: Request) {
       servings: body.servings || 1,
       difficulty: body.difficulty || 'medium',
       category: body.category || null,
+      sortOrder: parseSortOrder(body.sortOrder),
     });
     return NextResponse.json({ id }, { status: 201 });
   } catch (error) {

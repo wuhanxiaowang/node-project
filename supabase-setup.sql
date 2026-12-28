@@ -85,12 +85,14 @@ create table if not exists public.recipes (
   servings    int                  default 1,
   difficulty  text                 default 'medium' check (difficulty in ('easy', 'medium', 'hard')),
   category    text,
+  sort_order  int        not null default 0,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
 
 create index if not exists idx_recipes_category on public.recipes (category);
 create index if not exists idx_recipes_created_at on public.recipes (created_at desc);
+create index if not exists idx_recipes_sort_order on public.recipes (sort_order desc, created_at desc);
 
 create table if not exists public.categories (
   id         bigint      generated always as identity primary key,
@@ -131,3 +133,19 @@ insert into public.categories (name, sort_order) values
   ('甜品烘焙', 11),
   ('饮品', 12)
 on conflict (name) do nothing;
+
+-- ============================================
+-- 迁移：给已有 recipes 表新增排序分值字段（分值越大越靠前）
+-- 已在 Supabase SQL Editor 执行过可重复运行，不会覆盖已有分值
+-- ============================================
+alter table public.recipes
+  add column if not exists sort_order int not null default 0;
+
+create index if not exists idx_recipes_sort_order
+  on public.recipes (sort_order desc, created_at desc);
+
+-- 验证：应返回 id, title, sort_order
+select id, title, sort_order
+from public.recipes
+order by sort_order desc, created_at desc
+limit 5;

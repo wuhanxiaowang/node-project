@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { deleteRecipe, getRecipeById, updateRecipe } from '@/lib/recipes';
+import { deleteRecipe, getRecipeById, parseSortOrder, updateRecipe } from '@/lib/recipes';
 import { deleteStoredImage } from '@/lib/upload';
 
 export const runtime = 'nodejs';
@@ -36,6 +36,7 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
       servings: body.servings || 1,
       difficulty: body.difficulty || 'medium',
       category: body.category || null,
+      sortOrder: body.sortOrder === undefined ? existing?.sortOrder ?? 0 : parseSortOrder(body.sortOrder),
     });
 
     // 换了封面图就删掉旧图

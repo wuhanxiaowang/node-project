@@ -26,6 +26,8 @@ export interface Recipe {
   servings: number | null;
   difficulty: string | null;
   category: string | null;
+  /** 排序分值，越大越靠前 */
+  sortOrder: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -42,6 +44,7 @@ interface RecipeRow {
   servings: number | null;
   difficulty: string | null;
   category: string | null;
+  sort_order: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -59,6 +62,7 @@ function fromRow(row: RecipeRow): Recipe {
     servings: row.servings,
     difficulty: row.difficulty,
     category: row.category,
+    sortOrder: row.sort_order ?? 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -75,6 +79,13 @@ export interface RecipeInput {
   servings?: number;
   difficulty?: string;
   category?: string | null;
+  sortOrder?: number;
+}
+
+/** 将任意入参规整为整数排序分值，非法值回退 0 */
+export function parseSortOrder(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : 0;
 }
 
 function toRow(input: RecipeInput) {
@@ -89,6 +100,7 @@ function toRow(input: RecipeInput) {
     servings: input.servings ?? 1,
     difficulty: input.difficulty ?? 'medium',
     category: input.category ?? null,
+    sort_order: parseSortOrder(input.sortOrder),
   };
 }
 
@@ -113,7 +125,9 @@ function buildRecipeQuery(options: ListRecipesOptions) {
   let query = getSupabase().from(TABLE).select('*', { count: 'exact' });
   if (search) query = query.ilike('title', `%${search}%`);
   if (category) query = query.eq('category', category);
-  return query;
+  return query
+    .order('sort_order', { ascending: false })
+    .order('created_at', { ascending: false });
 }
 
 export async function listRecipes(options: ListRecipesOptions = {}): Promise<Recipe[]> {
@@ -122,7 +136,6 @@ export async function listRecipes(options: ListRecipesOptions = {}): Promise<Rec
   const from = (page - 1) * limit;
 
   const { data, error } = await buildRecipeQuery(options)
-    .order('created_at', { ascending: false })
     .range(from, from + limit - 1);
   if (error) {
     console.error('查询菜谱失败：', error.message);
@@ -138,7 +151,6 @@ export async function listRecipesPaged(options: ListRecipesOptions = {}): Promis
   const from = (page - 1) * limit;
 
   const { data, error, count } = await buildRecipeQuery(options)
-    .order('created_at', { ascending: false })
     .range(from, from + limit - 1);
   if (error) {
     console.error('查询菜谱失败：', error.message);

@@ -1,4 +1,4 @@
-import { ArrowLeft, ChefHat, Clock, Pencil, Users, UtensilsCrossed } from 'lucide-react';
+import { ArrowLeft, ArrowUpDown, ChefHat, Clock, Pencil, Users, UtensilsCrossed } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import DeleteButton from '@/components/DeleteButton';
@@ -93,6 +93,11 @@ export default async function RecipeDetailPage({
           <Users className="w-4 h-4 text-primary" />
           <span className="text-muted">份量</span>
           <span className="font-semibold">{recipe.servings ?? 0}人份</span>
+        </div>
+        <div className="flex items-center gap-2 text-sm">
+          <ArrowUpDown className="w-4 h-4 text-primary" />
+          <span className="text-muted">排序分值</span>
+          <span className="font-semibold">{recipe.sortOrder ?? 0}</span>
         </div>
       </div>
 

@@ -31,6 +31,7 @@ const recipeSchema = z.object({
   prepTime: z.number().min(0),
   cookTime: z.number().min(0),
   servings: z.number().min(1),
+  sortOrder: z.coerce.number().int('排序分值需为整数'),
   // 食材与步骤均非必填，空行在提交时自动过滤
   ingredients: z.array(ingredientSchema),
   steps: z.array(stepSchema),
@@ -152,6 +153,7 @@ export default function RecipeForm({ initialData }: { initialData?: any }) {
       prepTime: initialData?.prepTime || 0,
       cookTime: initialData?.cookTime || 0,
       servings: initialData?.servings || 2,
+      sortOrder: initialData?.sortOrder ?? 0,
       ingredients: initialData?.ingredients?.map((i: any) => ({
         name: i.name,
         amount: String(i.amount),
@@ -292,20 +294,26 @@ export default function RecipeForm({ initialData }: { initialData?: any }) {
           </div>
         </div>
 
-        {/* Time */}
+        {/* Time & Sort */}
         <div className="glass p-6">
-          <div className="flex gap-4">
-            <div className="w-1/4">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+            <div>
               <label className="block text-sm font-medium mb-1.5">准备 (分钟)</label>
               <input type="number" {...register('prepTime', { valueAsNumber: true })} min={0} className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-foreground focus:outline-none focus:border-primary/40 transition-colors" />
             </div>
-            <div className="w-1/4">
+            <div>
               <label className="block text-sm font-medium mb-1.5">烹饪 (分钟)</label>
               <input type="number" {...register('cookTime', { valueAsNumber: true })} min={0} className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-foreground focus:outline-none focus:border-primary/40 transition-colors" />
             </div>
-            <div className="w-1/4">
+            <div>
               <label className="block text-sm font-medium mb-1.5">份量 (人)</label>
               <input type="number" {...register('servings', { valueAsNumber: true })} min={1} defaultValue={2} className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-foreground focus:outline-none focus:border-primary/40 transition-colors" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1.5">排序分值</label>
+              <input type="number" step={1} {...register('sortOrder')} className="w-full px-4 py-2.5 rounded-xl bg-surface border border-border text-foreground focus:outline-none focus:border-primary/40 transition-colors" />
+              <p className="text-[11px] text-muted mt-1">分值越大越靠前，默认 0</p>
+              {errors.sortOrder && <p className="text-red-400 text-xs mt-1">{errors.sortOrder.message}</p>}
             </div>
           </div>
         </div>

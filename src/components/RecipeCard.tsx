@@ -13,6 +13,7 @@ interface RecipeCardProps {
   servings: number | null;
   difficulty: string | null;
   category: string | null;
+  sortOrder: number;
 }
 
 const difficultyLabel: Record<string, string> = {
@@ -37,6 +38,7 @@ export default function RecipeCard({
   servings,
   difficulty,
   category,
+  sortOrder,
 }: RecipeCardProps) {
   const totalTime = (prepTime ?? 0) + (cookTime ?? 0);
 
@@ -76,6 +78,9 @@ export default function RecipeCard({
                 {difficultyLabel[difficulty] || difficulty}
               </span>
             )}
+            <span className="px-2.5 py-1 text-xs font-medium rounded-full bg-primary/90 text-white border border-primary/20">
+              排序 {sortOrder}
+            </span>
           </div>
         </div>
 

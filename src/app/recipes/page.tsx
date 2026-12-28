@@ -17,6 +17,7 @@ interface Recipe {
   servings: number | null;
   difficulty: string | null;
   category: string | null;
+  sortOrder: number;
 }
 
 const PAGE_SIZE = 12;

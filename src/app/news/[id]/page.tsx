@@ -4,6 +4,7 @@ import { getNewsById } from '@/lib/news';
 import { formatNewsTime } from '@/lib/news/format';
 
 export const revalidate = 3600;
+export const maxDuration = 60;
 
 type NewsDetailProps = {
   params: Promise<{ id: string }>;

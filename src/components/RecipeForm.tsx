@@ -11,7 +11,7 @@ import SafeImage from '@/components/SafeImage';
 import ImageUpload from '@/components/ImageUpload';
 import Select from '@/components/ui/Select';
 import Toast from '@/components/ui/Toast';
-import { compressImageFile } from '@/lib/image-compress';
+import { uploadRecipeImage } from '@/lib/upload-client';
 
 const ingredientSchema = z.object({
   name: z.string().optional(),
@@ -54,12 +54,8 @@ function StepImageUpload({ value, onChange }: { value: string | null; onChange: 
     if (!file.type.startsWith('image/')) return;
     setUploading(true);
     try {
-      const uploadFile = await compressImageFile(file);
-      const formData = new FormData();
-      formData.append('file', uploadFile, uploadFile.name);
-      const res = await fetch('/api/upload', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (data.imagePath) onChange(data.imagePath);
+      const imagePath = await uploadRecipeImage(file);
+      onChange(imagePath);
     } catch (err) {
       console.error('Step image upload failed:', err);
     } finally {

@@ -87,8 +87,15 @@ export function SchedulerBoard() {
         <div className="empty-state">正在读取定时任务状态…</div>
       ) : (
         <>
-          {!status.schedulerStarted && (
-            <div className="task-warning">服务端定时器尚未启动，请重启 Next.js 服务后查看真实状态。</div>
+          {status.mode === 'external' ? (
+            <div className="task-warning">
+              当前运行在 Serverless 平台（Vercel），进程内没有定时器：定时采集由 Supabase pg_cron 调用接口完成，
+              下方「最近成功」取自数据库最近一次写入时间。
+            </div>
+          ) : (
+            !status.schedulerStarted && (
+              <div className="task-warning">服务端定时器尚未启动，请重启 Next.js 服务后查看真实状态。</div>
+            )
           )}
           <div className="task-grid-list">
             {status.tasks.map((task) => (

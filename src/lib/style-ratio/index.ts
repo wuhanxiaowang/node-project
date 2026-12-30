@@ -1,5 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readSnapshotFile, writeSnapshotFile } from '@/lib/snapshot-store';
 
 /**
  * 风格比值温度计：创业板指 ÷ 中证红利。
@@ -28,7 +27,6 @@ export const ROLLING_HIGH_PCT = 90;
 export const FORWARD_WINDOWS = [20, 60] as const;
 
 const BEG = '20100101';
-const DATA_DIR = path.join(process.cwd(), 'data');
 const SNAPSHOT_FILE = 'style-ratio-snapshot-v2.json';
 const FRESH_MS = 6 * 60 * 60 * 1000;
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
@@ -181,13 +179,11 @@ async function fetchSeries(secid: string): Promise<Series> {
   throw new Error(lastErr);
 }
 
-function snapshotPath(): string {
-  return path.join(DATA_DIR, SNAPSHOT_FILE);
-}
-
 async function readSnapshot(): Promise<Snapshot | null> {
   try {
-    const parsed = JSON.parse(await readFile(snapshotPath(), 'utf8')) as Snapshot;
+    const text = await readSnapshotFile(SNAPSHOT_FILE);
+    if (!text) return null;
+    const parsed = JSON.parse(text) as Snapshot;
     if (
       typeof parsed.savedAt !== 'number' ||
       typeof parsed.lastAttemptAt !== 'number' ||
@@ -205,15 +201,7 @@ async function readSnapshot(): Promise<Snapshot | null> {
 }
 
 async function writeSnapshot(snapshot: Snapshot): Promise<void> {
-  try {
-    await mkdir(DATA_DIR, { recursive: true });
-    const target = snapshotPath();
-    const tmp = `${target}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(snapshot), 'utf8');
-    await rename(tmp, target);
-  } catch (err) {
-    console.error('[style-ratio] 写快照失败：', err instanceof Error ? err.message : err);
-  }
+  await writeSnapshotFile(SNAPSHOT_FILE, JSON.stringify(snapshot));
 }
 
 /** 线性插值分位数，输入需已升序排列 */

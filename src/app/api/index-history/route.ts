@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { getIndexHistory } from '@/lib/index-history';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+/** 快照过期时需回源新浪（最多 3 次重试），Vercel Hobby 上限 60 秒 */
+export const maxDuration = 60;
 
 /**
  * 指数历史日线（收盘价）查询入口。

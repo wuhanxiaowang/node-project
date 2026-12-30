@@ -1,14 +1,10 @@
 import { NextResponse } from 'next/server';
-import { uploadImage } from '@/lib/upload';
+import { IMAGE_MIME_EXT, uploadImage } from '@/lib/upload';
 
 export const runtime = 'nodejs';
+export const maxDuration = 30;
 
-const ALLOWED_EXT: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-};
+const ALLOWED_EXT = IMAGE_MIME_EXT;
 const MAX_SIZE = 10 * 1024 * 1024; // 10MB
 
 export async function POST(request: Request) {

@@ -493,3 +493,77 @@ node --env-file=.env.local scripts/migrate-uploads.mjs
 - [ ] `DATABASE_URL` 等敏感信息只存在于环境变量中
 - [ ] 云安全组只开放必要端口（80/443，调试期可临时开 3000）
 - [ ] 服务已配置开机自启（systemd / PM2 / 面板守护 / Docker restart policy）
+
+---
+
+## 10. Vercel 部署（GitHub 一套，Serverless 模式）
+
+本项目维护两套部署，代码各自独立演进：
+
+| | Gitee 一套（`E:\nodeProject`） | GitHub 一套（本仓库 / `E:\nodeProject-vercel`） |
+| --- | --- | --- |
+| 代码远端 | Gitee `node-demo.git` | GitHub `node-project.git` |
+| 部署方式 | 自有服务器 / 宝塔 / 1Panel / Docker / 本地 | Vercel Hobby（免费版） |
+| 定时采集 | `instrumentation.ts` 进程内定时器 | Supabase `pg_cron` + `pg_net` 调接口 |
+| 快照缓存 | 本地 `data/*.json` | Supabase Storage 私有 bucket `app-snapshots` |
+| 图片上传 | `/api/upload` 服务端中转 | 小图同上，>3.5MB 走签名直传 Storage |
+
+Vercel 环境已自动做了以下适配（代码用 `process.env.VERCEL` 判断，Gitee 一套完全不受影响）：
+
+1. **定时器**：`src/instrumentation.ts` 在 Vercel 下直接 `return`，不启动进程内定时器、不做启动预热（Serverless 无常驻进程，定时器不生效）。
+2. **采集接口鉴权**：`/api/quotes/collect`、`/api/etf-share/collect` 配置 `CRON_SECRET` 后，外部调用必须带 `x-cron-secret`（或 `Authorization: Bearer`）；浏览器页面上的「立即采集」按钮是同源请求，直接放行。
+3. **函数超时**：所有需要回源第三方或写库的接口/页面都导出 `maxDuration = 60`（Vercel Hobby 上限 60 秒）。
+4. **JSON 快照**：`src/lib/snapshot-store.ts` 在 Vercel 下把指数历史 / ETF 价格 / 风格比值快照存到 Supabase Storage 私有 bucket `app-snapshots`（首次写入自动创建），不再依赖会被丢弃的本地磁盘；快照过期或缺失时自动回源重算。自有服务器 / Docker 下仍写本地 `data/`，行为与原来一致。
+5. **图片上传**：新增 `POST /api/upload/sign` 返回 Supabase Storage 签名上传地址；`src/lib/upload-client.ts` 在压缩后仍 >3.5MB（例如未压缩的 GIF）时让浏览器 PUT 直传 Storage，绕开 Vercel 函数 4.5MB 请求体上限；直传失败且 ≤4MB 回退 `/api/upload`。
+6. **`/tasks` 状态页**：Vercel 下 `mode = external`，不再提示「定时器未启动」，而是展示「最近成功」= 数据库里 `quote_snapshot.synced_at` / `etf_share.collected_at` 的最大值。
+
+### 10.1 前置准备
+
+1. Vercel 已用 GitHub 账号登录，能访问 `wuhanxiaowang/node-project` 仓库。
+2. Supabase 项目已执行过 `supabase-setup.sql`（建表）。
+3. 本地准备一个随机密钥作为 `CRON_SECRET`（例如 `openssl rand -hex 24` 或随便一串 32 位字符）。
+
+### 10.2 导入项目并配置环境变量
+
+Vercel Dashboard → Add New → Project → Import `wuhanxiaowang/node-project`，**不要改 Root Directory / Build Command**，在 Environment Variables 里填：
+
+| 变量 | 值 | 说明 |
+| --- | --- | --- |
+| `SUPABASE_URL` | `https://xxxx.supabase.co` | 必填 |
+| `SUPABASE_SECRET_KEY` | `sb_secret_...` | 必填（或旧版 `SUPABASE_SERVICE_ROLE_KEY`） |
+| `SUPABASE_STORAGE_BUCKET` | `recipe-images` | 菜谱图片公开 bucket |
+| `SUPABASE_SNAPSHOT_BUCKET` | `app-snapshots` | 快照私有 bucket，可不填（默认即此值） |
+| `CRON_SECRET` | 你生成的随机串 | 必填，并与下一步 SQL 里一致 |
+
+Node.js Version 选 **22.x**。区域（Region）建议选离 Supabase 最近的节点（如 Supabase 在新加坡/Tokyo 就选 `sin1`/`hnd1`），能减少数据库与 Storage 往返延迟。
+
+> 不需要配置 `DATABASE_URL`（已废弃的 SQLite）；也不需要 `PORT` / `HOSTNAME`（Vercel 自动处理）。
+
+### 10.3 部署并配置定时采集（pg_cron）
+
+1. 点 Deploy，等待构建完成，记下生产域名（形如 `https://node-project-xxxx.vercel.app`），可先访问 `/api/health` 确认返回 `{"status":"ok"}`。
+2. 打开 `supabase-cron.sql`，把里面的 `你的Vercel域名`、`你的CRON_SECRET` 全部替换成真实值。
+3. Supabase Dashboard → SQL Editor → 粘贴执行（重复执行安全，会先删同名任务再建）。
+4. 验证：SQL Editor 里执行文件末尾的 `select ... from cron.job`（应有 `collect-quotes` 与 `collect-etf-share` 两条），等 1~2 分钟后执行 `select jobname, status, start_time from cron.job_run_details order by start_time desc limit 10` 看是否成功；再打开 `https://你的域名/tasks`，「行情采集」最近成功时间应在每分钟内更新。
+
+也可以手动测一次采集（应返回 `{"ok":true,...}`）：
+
+```bash
+curl -H "x-cron-secret: 你的CRON_SECRET" https://你的域名/api/quotes/collect
+curl -H "x-cron-secret: 你的CRON_SECRET" https://你的域名/api/etf-share/collect
+# 不带密钥应为 401
+```
+
+> pg_cron 运行在数据库里，时区为 UTC：`* * * * *` 每分钟一次；`5 8 * * *` = 北京时间 16:05 每天一次。若想调整时间，改成「目标北京时间 - 8 小时」对应的 UTC 时间即可。
+
+### 10.4 已知差异与注意点
+
+| 项 | 说明 |
+| --- | --- |
+| 冷启动 | Serverless 实例闲置后会回收，首次访问需冷启动 + 拉快照（几百毫秒~几秒），之后命中 Supabase Storage 快照，不会每次都打上游 |
+| 采集延迟 | `pg_net` 是异步发请求，触发时刻与实际写入可能相差 1~5 秒；采集接口内部 10 秒内重复调用会复用上次成功结果 |
+| 第一次访问指数/风格比值页 | Storage 里还没有快照，会实时回源新浪/东财并写入 Storage，可能比平时慢几秒；之后 6 小时内直接读快照 |
+| AIHOT 榜单代理 | `src/proxy.ts` 里单个上游请求超时 20 秒，若 Vercel 函数默认超时更短可能偶发 504，刷新即可；长期不可用可考虑改成流式转发 |
+| 手动「立即采集」 | 浏览器同源请求会被放行，所以公网任何人都能点到页面按钮触发采集（与原项目无登录鉴权一致）；`x-cron-secret` 阻止的是外部脚本直接刷接口 |
+| `SUPABASE_STORAGE_BUCKET` 的 CORS | 图片直传只在大文件时触发；若浏览器报 CORS，可在 Supabase Dashboard → Storage → Configuration → CORS 允许你的 Vercel 域名（或先用 <3.5MB 的图绕过） |
+| 同源两套代码 | 修复 bug / 新功能需要在 Gitee 与 GitHub 两边各提交一次；只影响 Vercel 的改动（快照存储、上传直传等）用 `process.env.VERCEL` 或独立文件隔离，合并到 Gitee 一套也不会破坏原有部署 |

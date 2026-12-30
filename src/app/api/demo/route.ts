@@ -3,6 +3,7 @@ import { runWorker } from '@/lib/worker/pool';
 
 // 多线程示例接口：用 worker 线程执行计算，避免阻塞主线程
 export const runtime = 'nodejs';
+export const maxDuration = 30;
 
 export async function GET() {
   try {

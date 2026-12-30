@@ -3,7 +3,7 @@
 import { ImagePlus, Loader2, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import SafeImage from '@/components/SafeImage';
-import { compressImageFile } from '@/lib/image-compress';
+import { uploadRecipeImage } from '@/lib/upload-client';
 
 interface ImageUploadProps {
   value: string | null;
@@ -20,15 +20,9 @@ export default function ImageUpload({ value, onChange }: ImageUploadProps) {
 
     setUploading(true);
     try {
-      // 上传前压缩为 WebP（长边 ≤1600px），避免手机原图几 MB 直接进存储
-      const uploadFile = await compressImageFile(file);
-      const formData = new FormData();
-      formData.append('file', uploadFile, uploadFile.name);
-      const res = await fetch('/api/upload', { method: 'POST', body: formData });
-      const data = await res.json();
-      if (data.imagePath) {
-        onChange(data.imagePath);
-      }
+      // 压缩为 WebP（长边 ≤1600px）；大文件自动走签名直传 Storage
+      const imagePath = await uploadRecipeImage(file);
+      onChange(imagePath);
     } catch (err) {
       console.error('Upload failed:', err);
     } finally {

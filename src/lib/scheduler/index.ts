@@ -1,11 +1,16 @@
 import { fetchIndicesFromEastMoney } from '@/lib/indices';
 import { saveQuoteSnapshot } from '@/lib/quotes-store';
+import { getSupabase } from '@/lib/supabase';
 import { collectEtfShares, invalidateEtfShareHistoryCache } from '@/lib/etf-share';
 import type { EtfShareRecord } from '@/lib/etf-share';
 
 /**
  * 服务端统一采集任务。
- * Next.js standalone 启动时注册定时器，前端不再触发采集，只读取数据库展示。
+ *
+ * - 自有服务器 / Docker / 本地：Next.js 启动时由 instrumentation.ts 注册进程内定时器
+ * - Vercel 等 Serverless 平台：没有常驻进程，定时器不启动，改由 Supabase pg_cron + pg_net
+ *   定时调用 /api/quotes/collect、/api/etf-share/collect（见 supabase-cron.sql）；
+ *   状态页的「最近成功」从数据库最近写入时间推导（getExternalRunTimes）
  */
 
 /** 行情采集周期：60 秒 */
@@ -52,10 +57,48 @@ export interface SchedulerTaskStatus {
   note: string;
 }
 
+export type SchedulerMode = 'inline' | 'external';
+
 export interface SchedulerStatus {
   serverNow: number;
   schedulerStarted: boolean;
+  /** inline：进程内定时器；external：Serverless 平台由外部 cron（Supabase pg_cron）触发 */
+  mode: SchedulerMode;
   tasks: SchedulerTaskStatus[];
+}
+
+export interface ExternalRunTimes {
+  quoteLastSuccessAt: string | null;
+  etfLastSuccessAt: string | null;
+}
+
+/** 是否由进程内定时器负责采集：Vercel 等 Serverless 平台为 false */
+export function isInlineSchedulerEnabled(): boolean {
+  return !process.env.VERCEL;
+}
+
+/**
+ * external 模式下从数据库读取最近一次成功采集时间，供「定时任务」页展示；
+ * inline 模式直接返回 null（不额外打库）。
+ */
+export async function getExternalRunTimes(): Promise<ExternalRunTimes | null> {
+  if (isInlineSchedulerEnabled()) return null;
+  const supabase = getSupabase();
+  try {
+    const [quoteRes, etfRes] = await Promise.all([
+      supabase.from('quote_snapshot').select('synced_at').order('synced_at', { ascending: false }).limit(1).maybeSingle(),
+      supabase.from('etf_share').select('collected_at').order('collected_at', { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    const quoteRow = quoteRes.data as { synced_at?: string } | null;
+    const etfRow = etfRes.data as { collected_at?: string } | null;
+    return {
+      quoteLastSuccessAt: quoteRow?.synced_at ?? null,
+      etfLastSuccessAt: etfRow?.collected_at ?? null,
+    };
+  } catch (error) {
+    console.warn('[scheduler] 读取外部采集时间失败：', errorMessage(error));
+    return { quoteLastSuccessAt: null, etfLastSuccessAt: null };
+  }
 }
 
 interface TaskState {
@@ -129,11 +172,57 @@ function taskStatus(state: TaskState): TaskRunStatus {
 }
 
 /** 返回所有定时任务的当前状态，供「定时任务」菜单展示 */
-export function getSchedulerStatus(): SchedulerStatus {
+export function getSchedulerStatus(external?: ExternalRunTimes | null): SchedulerStatus {
   const runtime = getRuntime();
+
+  if (!isInlineSchedulerEnabled()) {
+    return {
+      serverNow: Date.now(),
+      schedulerStarted: false,
+      mode: 'external',
+      tasks: [
+        {
+          key: 'quotes',
+          name: '行情采集',
+          target: '东方财富 → quote_snapshot',
+          scheduleLabel: `每 ${QUOTE_INTERVAL_MS / 1000} 秒（Supabase pg_cron）`,
+          status: external?.quoteLastSuccessAt ? 'success' : 'idle',
+          lastSuccessAt: external?.quoteLastSuccessAt ?? null,
+          lastFailureAt: null,
+          lastError: null,
+          successCount: 0,
+          failureCount: 0,
+          consecutiveFailures: 0,
+          lastCount: null,
+          lastTradeDate: null,
+          nextRunAt: null,
+          note: 'Serverless 环境无进程内定时器：由 Supabase pg_cron + pg_net 每分钟调用 /api/quotes/collect（带 x-cron-secret）',
+        },
+        {
+          key: 'etf-share',
+          name: 'ETF 份额采集',
+          target: '东方财富 → etf_share',
+          scheduleLabel: `每天北京时间 ${ETF_COLLECT_HOUR}:${String(ETF_COLLECT_MINUTE).padStart(2, '0')}（Supabase pg_cron）`,
+          status: external?.etfLastSuccessAt ? 'success' : 'idle',
+          lastSuccessAt: external?.etfLastSuccessAt ?? null,
+          lastFailureAt: null,
+          lastError: null,
+          successCount: 0,
+          failureCount: 0,
+          consecutiveFailures: 0,
+          lastCount: null,
+          lastTradeDate: null,
+          nextRunAt: null,
+          note: '由 Supabase pg_cron 每天北京时间 16:05 调用 /api/etf-share/collect；最近成功时间取自 etf_share.collected_at',
+        },
+      ],
+    };
+  }
+
   return {
     serverNow: Date.now(),
     schedulerStarted: runtime.started,
+    mode: 'inline',
     tasks: [
       {
         key: 'quotes',

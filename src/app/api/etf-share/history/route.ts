@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { getEtfShareHistory } from '@/lib/etf-share';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 /** 查询历史份额序列，支持 ?days=365&scope=broad|sector */
 export async function GET(request: Request) {

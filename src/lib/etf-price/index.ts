@@ -1,5 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readSnapshotFile, writeSnapshotFile } from '@/lib/snapshot-store';
 import { SECTOR_ETF_CONFIG, type SectorEtfConfig } from '@/lib/sector-share/config';
 
 /**
@@ -34,7 +33,6 @@ interface Snapshot extends EtfPriceHistory {
   lastAttemptAt: number;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
 const FRESH_MS = 6 * 60 * 60 * 1000;
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
 const DATALEN = 5000;
@@ -51,8 +49,8 @@ function configOf(code: string): SectorEtfConfig {
   return SECTOR_ETF_CONFIG.find((item) => item.code === code) ?? SECTOR_ETF_CONFIG[0];
 }
 
-function snapshotPath(code: string): string {
-  return path.join(DATA_DIR, `etf-price-${code}.json`);
+function snapshotName(code: string): string {
+  return `etf-price-${code}.json`;
 }
 
 function upstreamUrl(config: SectorEtfConfig): string {
@@ -111,7 +109,9 @@ function parseKlines(klines: SinaKline[]): { dates: string[]; close: number[] } 
 
 async function readSnapshot(code: string): Promise<Snapshot | null> {
   try {
-    const parsed = JSON.parse(await readFile(snapshotPath(code), 'utf8')) as Snapshot;
+    const text = await readSnapshotFile(snapshotName(code));
+    if (!text) return null;
+    const parsed = JSON.parse(text) as Snapshot;
     if (!Array.isArray(parsed.dates) || !Array.isArray(parsed.close)) return null;
     if (parsed.dates.length === 0 || parsed.dates.length !== parsed.close.length) return null;
     if (typeof parsed.savedAt !== 'number' || typeof parsed.lastAttemptAt !== 'number') return null;
@@ -122,15 +122,7 @@ async function readSnapshot(code: string): Promise<Snapshot | null> {
 }
 
 async function writeSnapshot(code: string, snapshot: Snapshot): Promise<void> {
-  try {
-    await mkdir(DATA_DIR, { recursive: true });
-    const target = snapshotPath(code);
-    const tmp = `${target}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(snapshot), 'utf8');
-    await rename(tmp, target);
-  } catch (err) {
-    console.error(`[etf-price:${code}] 写快照失败：`, err instanceof Error ? err.message : err);
-  }
+  await writeSnapshotFile(snapshotName(code), JSON.stringify(snapshot));
 }
 
 function toPayload(code: string, snapshot: Snapshot, source: EtfPriceHistory['source'], error?: string): EtfPriceHistory {

@@ -6,7 +6,8 @@ import { getSupabase } from '@/lib/supabase';
 // 历史数据里可能还有 /api/uploads/<file> 的本地路径：
 // - deleteStoredImage 会同时兼容旧本地路径与新的 Storage URL
 // - /api/uploads/[file] 路由保留做旧链接兜底（先找本地，再重定向到 Storage）
-const BUCKET = process.env.SUPABASE_STORAGE_BUCKET || 'recipe-images';
+export const STORAGE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || 'recipe-images';
+const BUCKET = STORAGE_BUCKET;
 const LEGACY_PREFIX = '/api/uploads';
 const LEGACY_DIR = path.join(process.cwd(), 'data', 'uploads');
 
@@ -16,6 +17,14 @@ const CONTENT_TYPES: Record<string, string> = {
   png: 'image/png',
   webp: 'image/webp',
   gif: 'image/gif',
+};
+
+/** 允许上传的图片 MIME → 扩展名（扩展名只由 MIME 白名单决定，忽略原始文件名） */
+export const IMAGE_MIME_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
 };
 
 export function contentTypeOfExt(ext: string): string {

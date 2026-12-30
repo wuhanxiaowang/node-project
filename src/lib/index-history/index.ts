@@ -1,5 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readSnapshotFile, writeSnapshotFile } from '@/lib/snapshot-store';
 import { INDEX_CONFIG, getIndexConfig, isIndexKey, DEFAULT_INDEX_KEY, type IndexConfig } from './config';
 
 /**
@@ -38,7 +37,6 @@ interface Snapshot extends IndexHistory {
   lastAttemptAt: number;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
 const FRESH_MS = 6 * 60 * 60 * 1000;
 const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
 const DATALEN = 5000;
@@ -47,8 +45,8 @@ const BEG = '2010-01-01';
 /** 每个指数独立的并发合并器 */
 const inflightByKey = new Map<string, Promise<IndexHistory>>();
 
-function snapshotPath(key: string): string {
-  return path.join(DATA_DIR, `index-history-${key}.json`);
+function snapshotName(key: string): string {
+  return `index-history-${key}.json`;
 }
 
 function buildUpstreamUrl(config: IndexConfig): string {
@@ -112,7 +110,8 @@ function parseKlines(klines: SinaKline[]): { dates: string[]; close: number[] } 
 
 async function readSnapshot(key: string): Promise<Snapshot | null> {
   try {
-    const text = await readFile(snapshotPath(key), 'utf8');
+    const text = await readSnapshotFile(snapshotName(key));
+    if (!text) return null;
     const parsed = JSON.parse(text) as Snapshot;
     if (!Array.isArray(parsed.dates) || !Array.isArray(parsed.close)) return null;
     if (parsed.dates.length === 0 || parsed.dates.length !== parsed.close.length) return null;
@@ -124,15 +123,7 @@ async function readSnapshot(key: string): Promise<Snapshot | null> {
 }
 
 async function writeSnapshot(key: string, snapshot: Snapshot): Promise<void> {
-  try {
-    await mkdir(DATA_DIR, { recursive: true });
-    const target = snapshotPath(key);
-    const tmp = `${target}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(snapshot), 'utf8');
-    await rename(tmp, target);
-  } catch (err) {
-    console.error(`[index-history:${key}] 写快照失败：`, err instanceof Error ? err.message : err);
-  }
+  await writeSnapshotFile(snapshotName(key), JSON.stringify(snapshot));
 }
 
 function toPayload(key: string, snapshot: Snapshot, source: IndexHistory['source'], error?: string): IndexHistory {

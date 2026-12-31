@@ -63,10 +63,11 @@ select cron.schedule(
 -- 已注册的任务（应看到 collect-quotes 与 collect-etf-share 两条）
 select jobid, jobname, schedule, active from cron.job order by jobid;
 
--- 最近的 cron 执行记录（每分钟一条，看是否成功触发）
-select jobname, status, start_time, end_time, return_message
-from cron.job_run_details
-order by start_time desc
+-- 最近的 cron 执行记录（每分钟一条，看是否成功触发；job_run_details 没有 jobname 列，需 join cron.job）
+select j.jobname, d.status, d.start_time, d.end_time, d.return_message
+from cron.job_run_details d
+left join cron.job j on j.jobid = d.jobid
+order by d.start_time desc
 limit 10;
 
 -- pg_net 最近发出的 HTTP 请求及响应状态（看 Vercel 函数返回 200 还是 401）
